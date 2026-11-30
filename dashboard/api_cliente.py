@@ -67,6 +67,8 @@ class ClienteApi:
             except Exception:
                 msg = "Erro inesperado da API."
             raise ErroApi(msg, r.status_code)
+        if r.status_code == 204:  # exclusões não têm corpo
+            return None
         return r.json()
 
     # ── endpoints ────────────────────────────────────────────────────────────
@@ -80,6 +82,39 @@ class ClienteApi:
 
     def pesquisas(self) -> list[dict]:
         return self._req("GET", "/pesquisas", params={"limit": 200})
+
+    # ── gestão de pesquisas e links (a API só aceita ADMIN nessas rotas) ────
+    def criar_pesquisa(self, titulo: str, pergunta_nps: str, pergunta_aberta: Optional[str]) -> dict:
+        return self._req("POST", "/pesquisas", json={
+            "titulo": titulo, "texto_pergunta_nps": pergunta_nps,
+            "texto_pergunta_aberta": pergunta_aberta or None,
+        })
+
+    def editar_pesquisa(self, id_pesquisa: str, titulo: str, pergunta_nps: str,
+                        pergunta_aberta: Optional[str]) -> dict:
+        """Pesquisa com respostas vira uma nova versão (RASCUNHO); a original fica intacta."""
+        return self._req("PATCH", f"/pesquisas/{id_pesquisa}", json={
+            "titulo": titulo, "texto_pergunta_nps": pergunta_nps,
+            "texto_pergunta_aberta": pergunta_aberta or None,
+        })
+
+    def excluir_pesquisa(self, id_pesquisa: str) -> None:
+        self._req("DELETE", f"/pesquisas/{id_pesquisa}")
+
+    def mudar_status(self, id_pesquisa: str, acao: str) -> dict:
+        """acao: publicar | pausar | arquivar (transição inválida → 409 da API)."""
+        if acao not in ("publicar", "pausar", "arquivar"):
+            raise ErroApi(f"Ação inválida: {acao}.", 422)
+        return self._req("POST", f"/pesquisas/{id_pesquisa}/{acao}")
+
+    def links(self, id_pesquisa: str) -> list[dict]:
+        return self._req("GET", f"/pesquisas/{id_pesquisa}/links")
+
+    def gerar_link(self, id_pesquisa: str, tipo: str) -> dict:
+        return self._req("POST", f"/pesquisas/{id_pesquisa}/links", json={"tipo": tipo})
+
+    def excluir_link(self, id_pesquisa: str, id_link: str) -> None:
+        self._req("DELETE", f"/pesquisas/{id_pesquisa}/links/{id_link}")
 
     def nps(self, id_pesquisa: str, inicio: Optional[date] = None, fim: Optional[date] = None) -> dict:
         params = {k: v.isoformat() for k, v in (("periodo_inicio", inicio), ("periodo_fim", fim)) if v}

@@ -6,6 +6,7 @@ Rodar:     streamlit run dashboard/nps_dashboard.py   (a partir da raiz do proje
            para pegar o tema de .streamlit/config.toml)
 """
 import time
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 
 import numpy as np
@@ -16,7 +17,9 @@ from plotly.subplots import make_subplots
 
 from urllib.parse import unquote
 
-from autenticacao import COOKIE_PAINEL, URL_LOGIN_SITE, URL_SAIR, ErroLogin, sessao_por_token
+from aba_pesquisas import EXEMPLO, STATUS_LABEL, aba_pesquisas
+from api_cliente import ClienteApi, ErroApi
+from autenticacao import COOKIE_PAINEL, SITE_URL, URL_LOGIN_SITE, URL_SAIR, ErroLogin, sessao_por_token
 from gemini_service import (
     PROMPT_VERSAO, analisar_comentarios, ia_configurada,
 )
@@ -370,7 +373,47 @@ def load_exibicoes(seed: int = 23) -> pd.DataFrame:
     })
 
 
-SENTIMENTO_LABEL = {"POSITIVO": "Positivo", "NEUTRO": "Neutro", "NEGATIVO": "Negativo"}
+TODAS = "todas"            # visão inicial: respostas de todas as pesquisas juntas
+SEM_DADO = "—"             # segmento/empresa: a API não tem esses campos
+SEM_EXIBICOES = pd.DataFrame({"data": pd.Series(dtype="datetime64[ns]"), "segmento": [],
+                              "empresa": [], "resultado": []})
+
+
+@st.cache_data(ttl=30, show_spinner=False)
+def load_pesquisas_api(token: str) -> list[dict]:
+    """Pesquisas reais (API). Cache curto: pesquisa nova aparece em até 30 s ou no botão Atualizar."""
+    return ClienteApi(token=token).pesquisas()
+
+
+@st.cache_data(ttl=30, show_spinner="Carregando respostas...")
+def load_respostas_api(token: str, ids_pesquisa: tuple[str, ...]) -> pd.DataFrame:
+    """
+    Respostas VALIDAS das pesquisas (comentário já mascarado pela API), no formato
+    do mock. Uma chamada por pesquisa, todas ao mesmo tempo.
+    """
+    api = ClienteApi(token=token)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        itens = [r for lista in pool.map(api.respostas, ids_pesquisa) for r in lista]
+    vazio = load_respostas().iloc[0:0]
+    if not itens:
+        return vazio
+    datas = pd.to_datetime([i["criada_em"] for i in itens], utc=True)
+    df = pd.DataFrame({
+        "id": [str(i["id"]) for i in itens],
+        # dia local, como no mock: o filtro de período compara por dia
+        "data": datas.tz_convert("America/Sao_Paulo").tz_localize(None).normalize(),
+        "nota": [int(i["nota_nps"]) for i in itens],
+        "comentario": [i.get("texto_comentario") or "" for i in itens],
+        "segmento": SEM_DADO,
+        "empresa": SEM_DADO,
+    })
+    df["faixa"] = df["nota"].map(faixa_nps)
+    for coluna in vazio.columns.difference(df.columns):
+        df[coluna] = None
+    return df[vazio.columns]
+
+
+SENTIMENTO_LABEL = {"POSITIVO":"Positivo", "NEUTRO": "Neutro", "NEGATIVO": "Negativo"}
 TEMA_LABEL = {"atendimento": "Atendimento", "preco": "Preço", "produto": "Produto",
               "prazo": "Prazo", "usabilidade": "Usabilidade", "outro": "Outro"}
 # "Problema" aparece na tela como "Motivo" (motivo da reclamação)
@@ -477,6 +520,10 @@ def render_filters(key: str) -> tuple[str, str, str]:
 
 
 def _campos_filtro(key: str) -> tuple[str, str, str]:
+    if not usando_exemplo:  # pesquisa real: a API não tem segmento nem empresa
+        per = st.selectbox("Período", ["Últimos 7 dias", "Últimos 30 dias", "Últimos 90 dias"],
+                           key=f"{key}_per")
+        return "Todos os segmentos", "Todas as empresas", per
     f1, f2, f3 = st.columns(3)
     seg = f1.selectbox("Segmento", ["Todos os segmentos", "Empresarial", "PME", "Gratuito"],
                        key=f"{key}_seg")
@@ -666,7 +713,8 @@ def card_resposta(r) -> str:
     return (
         '<div class="resp-card">'
         f'<div class="resp-top"><span class="nota" style="background:{cor}">{r.nota}</span>'
-        f'<span class="resp-meta">{r.faixa} · {r.data:%d/%m/%Y} · {escape(r.empresa)}</span></div>'
+        f'<span class="resp-meta">{r.faixa} · {r.data:%d/%m/%Y}'
+        f'{"" if r.empresa == SEM_DADO else " · " + escape(r.empresa)}</span></div>'
         f'<div class="resp-txt">“{escape(r.comentario)}”</div>'
         f'<div class="chips">{chips}</div>'
         "</div>"
@@ -726,9 +774,6 @@ analises = st.session_state.setdefault("analises_ia", {})
 # prompt mudou → análises antigas saem e a resposta volta a ficar pendente
 for id_resp in [k for k, a in analises.items() if a.get("versao_prompt") != PROMPT_VERSAO]:
     del analises[id_resp]
-base = aplicar_analises(load_respostas(), analises)
-if analisar_automatico(base):
-    base = aplicar_analises(load_respostas(), analises)
 
 # ---------------------------------------------------------------- cabeçalho
 iniciais = "".join(p[0] for p in sessao.nome.split()[:2]).upper() or "?"
@@ -743,26 +788,114 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_overview, tab_responses, tab_tags = st.tabs(["Visão geral", "Respostas", "Tags"])
+# ---------------------------------------------------------------- pesquisa escolhida
+# A pesquisa das estatísticas é escolhida na aba Pesquisas ("Ver estatísticas").
+# Rascunho fica fora: ainda não tem link nem resposta.
+try:
+    pesquisas_api = [p for p in load_pesquisas_api(sessao.token) if p["status"] != "RASCUNHO"]
+    erro_pesquisas = None
+except ErroApi as e:
+    pesquisas_api, erro_pesquisas = [], str(e)
+por_id = {p["id"]: p for p in pesquisas_api}
+ORDEM_STATUS = {"PUBLICADA": 0, "PAUSADA": 1, "ARQUIVADA": 2}
+ids = sorted(por_id, key=lambda i: por_id[i]["criada_em"], reverse=True)   # mais nova primeiro
+ids.sort(key=lambda i: ORDEM_STATUS.get(por_id[i]["status"], 9))           # publicadas antes
+# Começa com todas as pesquisas juntas; "Ver estatísticas" filtra uma só
+if st.session_state.get("pesquisa_sel") not in (*ids, EXEMPLO, TODAS):
+    st.session_state["pesquisa_sel"] = TODAS if ids else EXEMPLO
+if st.session_state["pesquisa_sel"] == TODAS and not ids:
+    st.session_state["pesquisa_sel"] = EXEMPLO  # ainda sem pesquisa publicada
+escolhida = st.session_state["pesquisa_sel"]
+usando_exemplo = escolhida == EXEMPLO
+
+ABAS = ["Visão geral", "Respostas", "Tags", "Pesquisas"]
+
+
+def ver_estatisticas(id_pesquisa: str) -> None:
+    """Botão do card: troca a pesquisa e abre a Visão geral (roda antes do rerun)."""
+    st.session_state["pesquisa_sel"] = id_pesquisa
+    st.session_state["aba_painel"] = ABAS[0]
+    st.session_state["rolar_topo"] = True
+
+
+def atualizar_dados() -> None:
+    load_pesquisas_api.clear()
+    load_respostas_api.clear()
+
+
+brutos = load_respostas()
+erro_respostas = None
+if not usando_exemplo:
+    try:
+        brutos = load_respostas_api(sessao.token, tuple(ids) if escolhida == TODAS else (escolhida,))
+    except ErroApi as e:
+        brutos, erro_respostas = load_respostas().iloc[0:0], str(e)
+
+if usando_exemplo:
+    titulo_atual, detalhe = "Dados de exemplo", "Respostas fictícias, só para demonstração"
+elif escolhida == TODAS:
+    titulo_atual = "Todas as pesquisas"
+    detalhe = (f"{plural(len(ids), 'pesquisa', 'pesquisas')} · "
+               f"{plural(len(brutos), 'resposta', 'respostas')}")
+else:
+    p_atual = por_id[escolhida]
+    titulo_atual = p_atual["titulo"]
+    detalhe = (f"{STATUS_LABEL.get(p_atual['status'], p_atual['status'])} · "
+               f"{plural(len(brutos), 'resposta', 'respostas')}")
+st.markdown(
+    '<style>.pesq-atual{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}'
+    '.pesq-atual .pa-lbl{font-size:.72rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--suave)}'
+    '.pesq-atual b{font-family:Manrope,sans-serif;font-size:1.05rem}'
+    '.pesq-atual .det{color:var(--suave);font-size:.88rem}</style>',
+    unsafe_allow_html=True,
+)
+a1, a3, a2 = st.columns([5, 1, 1], vertical_alignment="center")
+a1.markdown(f'<div class="pesq-atual"><span class="pa-lbl">Estatísticas de</span>'
+            f'<b>{escape(titulo_atual)}</b><span class="det">{escape(detalhe)}</span></div>',
+            unsafe_allow_html=True)
+a2.button("Atualizar", width="stretch", key="pesquisa_atualizar", on_click=atualizar_dados)
+if escolhida != TODAS and ids:
+    a3.button("Ver todas", width="stretch", key="pesquisa_todas", on_click=ver_estatisticas,
+              args=(TODAS,))
+if erro_pesquisas:
+    st.caption(f"Não foi possível carregar as pesquisas ({erro_pesquisas}). Mostrando os dados de exemplo.")
+if erro_respostas:
+    st.error(f"Não foi possível carregar as respostas: {erro_respostas}")
+
+base = aplicar_analises(brutos, analises)  # a IA roda só no fim, depois de a página aparecer
+exibicoes = load_exibicoes() if usando_exemplo else SEM_EXIBICOES
+
+# Pesquisas: ADMIN gerencia; ANALYST só consulta e escolhe qual ver (a API barra o resto)
+eh_admin = sessao.papel == "ADMIN"
+abas = st.tabs(ABAS, key="aba_painel", on_change="rerun")
+if st.session_state.pop("rolar_topo", False):
+    # o clique veio do fim da lista de pesquisas: volta ao topo para ver as estatísticas
+    st.html("<script>window.parent.document.querySelectorAll('[data-testid=stMain], section.main')"
+            ".forEach(e => e.scrollTo({top: 0})); window.parent.scrollTo({top: 0});</script>",
+            unsafe_allow_javascript=True)
+tab_overview, tab_responses, tab_tags, tab_pesquisas = abas
 
 with tab_overview:
     filtros_ov = render_filters("ov")
     dias = DIAS_PERIODO[filtros_ov[2]]
     atual = aplicar_filtros(base, *filtros_ov)
-    m_at = metricas_exibicao(atual, aplicar_filtros(load_exibicoes(), *filtros_ov))
+    m_at = metricas_exibicao(atual, aplicar_filtros(exibicoes, *filtros_ov))
     m_ant = metricas_exibicao(aplicar_filtros(base, *filtros_ov, anterior=True),
-                              aplicar_filtros(load_exibicoes(), *filtros_ov, anterior=True))
+                              aplicar_filtros(exibicoes, *filtros_ov, anterior=True))
 
     def variacao(chave: str) -> float | None:
         a, b = m_at[chave], m_ant[chave]
         return (a - b) / b * 100 if b else None
 
     # ------------------------------------------------------------ KPIs
+    # exibições e dispensas só existem no exemplo; a API ainda não registra isso
     kpi_grid_delta([
-        ("Total exibido", fmt_int(m_at["exibidas"]), variacao("exibidas"), False),
+        *([("Total exibido", fmt_int(m_at["exibidas"]), variacao("exibidas"), False)]
+          if usando_exemplo else []),
         ("Total de respostas", fmt_int(m_at["respostas"]), variacao("respostas"), False),
-        ("Taxa de resposta", f"{m_at['taxa']:.1%}".replace(".", ","), variacao("taxa"), False),
-        ("Dispensadas", fmt_int(m_at["dispensadas"]), variacao("dispensadas"), True),
+        *([("Taxa de resposta", f"{m_at['taxa']:.1%}".replace(".", ","), variacao("taxa"), False),
+           ("Dispensadas", fmt_int(m_at["dispensadas"]), variacao("dispensadas"), True)]
+          if usando_exemplo else []),
         ("Respostas qualitativas", fmt_int(m_at["qualitativas"]),
          variacao("qualitativas"), False),
     ])
@@ -800,7 +933,8 @@ with tab_overview:
                 **PLOT_LAYOUT, height=230, showlegend=False,
                 margin=dict(t=6, b=6, l=6, r=6),
                 annotations=[dict(
-                    text=f"<b>{fmt_int(total)}</b><br>respostas", showarrow=False,
+                    text=f"<b>{fmt_int(total)}</b><br>{'resposta' if total == 1 else 'respostas'}",
+                    showarrow=False,
                     font=dict(family="Manrope, sans-serif", size=20),
                 )],
             )
@@ -1033,3 +1167,12 @@ with tab_tags:
                 f'<div>Sentimento</div></div>{rows}</div>',
                 unsafe_allow_html=True,
             )
+
+with tab_pesquisas:
+    aba_pesquisas(sessao.token, SITE_URL, eh_admin, escolhida, ver_estatisticas)
+
+# A classificação da IA roda depois de a página estar na tela (não segura o
+# carregamento). Se classificou algo novo, a tela atualiza com as tags.
+pendentes_antes = len(pendentes_ia(base))
+if analisar_automatico(base) and len(pendentes_ia(aplicar_analises(brutos, analises))) < pendentes_antes:
+    st.rerun()

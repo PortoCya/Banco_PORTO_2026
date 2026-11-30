@@ -16,7 +16,7 @@ export default function Login() {
         <h2 className="auth-title">
           Acessar <em>conta</em>
         </h2>
-        <FormLogin />
+        <FormLogin papel="ANALYST" />
       </div>
     </section>
   );

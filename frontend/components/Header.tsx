@@ -9,6 +9,7 @@ import {
   lerUsuario,
   sair,
   salvarUsuario,
+  URL_PAINEL,
   usuarioLogado,
   UsuarioResponse,
 } from "@/lib/api";
@@ -74,14 +75,15 @@ export default function Header() {
 
       {adminLogado ? (
         <div className="nav-user-group">
-          <Link
-            href="/admin/pesquisas"
-            className={`nav-link nav-user-name${ativo("/admin/pesquisas") ? " active" : ""}`}
+          {/* o nome leva ao painel, onde ficam as estatísticas e a gestão de pesquisas */}
+          <a
+            href={URL_PAINEL}
+            className="nav-link nav-user-name"
             onClick={() => setAberto(false)}
-            title={`Logado como ${adminLogado.nome} (ADMIN)`}
+            title={`Logado como ${adminLogado.nome} (ADMIN) · abrir o painel`}
           >
             {adminLogado.nome}
-          </Link>
+          </a>
           <button
             type="button"
             className="nav-logout-btn"

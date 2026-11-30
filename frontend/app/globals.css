@@ -647,9 +647,6 @@ h1, h2, h3 {
 }
 .footer-marca { display: grid; gap: 10px; }
 .footer-marca p { color: var(--muted); font-size: 0.92rem; max-width: 40ch; }
-.footer-links { display: flex; flex-wrap: wrap; gap: 4px 8px; }
-.footer-links a { padding: 8px 12px; border-radius: 999px; font-size: 0.92rem; font-weight: 500; color: var(--ink-2); transition: background 0.2s, color 0.2s; }
-.footer-links a:hover { color: var(--ink); background: var(--paper); }
 .footer-copy { grid-column: 1 / -1; padding-top: 20px; border-top: 1px solid var(--line); font-size: 0.82rem; color: var(--muted); }
 
 /* ============================================================
@@ -681,7 +678,6 @@ h1, h2, h3 {
   .passo { grid-template-columns: minmax(0, 1fr); }
   .passo-visual { grid-column: 1; grid-row: auto; margin-top: 6px; }
   .footer-inner { grid-template-columns: minmax(0, 1fr); }
-  .footer-links { margin-left: -12px; }
 }
 
 @media (max-width: 430px) {

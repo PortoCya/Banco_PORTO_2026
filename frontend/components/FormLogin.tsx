@@ -1,15 +1,16 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
 import {
   ApiError,
   PAPEIS_DO_PAINEL,
+  Papel,
   URL_PAINEL,
   login,
   salvarSessaoPainel,
   salvarToken,
   salvarUsuario,
+  sair,
   usuarioLogado,
 } from "@/lib/api";
 
@@ -27,11 +28,16 @@ export function MensagemAuth({ mensagem }: { mensagem: Mensagem }) {
   );
 }
 
-export default function FormLogin() {
+// Cada tela de login aceita só o seu papel; a conta certa na tela errada é desconectada na hora
+const TELA_ERRADA: Record<Papel, string> = {
+  ADMIN: "Esta é uma conta de administrador. Entre pelo login de administrador.",
+  ANALYST: "Esta conta não é de administrador. Entre pelo login normal.",
+};
+
+export default function FormLogin({ papel }: { papel: Papel }) {
   const [mensagem, setMensagem] = useState<Mensagem>(null);
   const [enviando, setEnviando] = useState(false);
   const [mostrarSenha, setMostrarSenha] = useState(false);
-  const router = useRouter();
 
   async function entrar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -43,16 +49,18 @@ export default function FormLogin() {
       salvarToken(token.access_token);
       // O papel vem do backend (lido do banco), não do formulário
       const usuario = await usuarioLogado();
+      if (usuario.papel !== papel) {
+        sair();
+        setMensagem({ tipo: "erro", texto: TELA_ERRADA[usuario.papel] });
+        return;
+      }
       salvarUsuario(usuario);
       // sessão do painel de estatísticas (dashboard) no mesmo login
       if (PAPEIS_DO_PAINEL.includes(usuario.papel)) {
         salvarSessaoPainel(token.access_token, token.expires_in);
       }
-      if (usuario.papel === "ADMIN") {
-        router.push("/admin/pesquisas");
-        return;
-      }
-      if (usuario.papel === "ANALYST") {
+      // ADMIN e ANALYST vão para o painel; lá o ADMIN também cria e gerencia as pesquisas
+      if (PAPEIS_DO_PAINEL.includes(usuario.papel)) {
         setMensagem({ tipo: "ok", texto: "Login realizado. Abrindo o painel..." });
         // replace: a tela de login não fica no histórico do botão Voltar
         window.location.replace(URL_PAINEL);

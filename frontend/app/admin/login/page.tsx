@@ -14,7 +14,7 @@ export default function LoginAdmin() {
         <h2 className="auth-title">
           Acesso <em>administrador</em>
         </h2>
-        <FormLogin />
+        <FormLogin papel="ADMIN" />
       </div>
     </section>
   );
