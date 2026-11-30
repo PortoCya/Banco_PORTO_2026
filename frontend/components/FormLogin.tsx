@@ -1,7 +1,17 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { FormEvent, useState } from "react";
-import { ApiError, PAPEIS_DO_PAINEL, URL_PAINEL, login, salvarSessaoPainel, salvarToken } from "@/lib/api";
+import {
+  ApiError,
+  PAPEIS_DO_PAINEL,
+  URL_PAINEL,
+  login,
+  salvarSessaoPainel,
+  salvarToken,
+  salvarUsuario,
+  usuarioLogado,
+} from "@/lib/api";
 
 export const SENHA_MIN = 12;
 export const SENHA_MAX = 128;
@@ -17,15 +27,11 @@ export function MensagemAuth({ mensagem }: { mensagem: Mensagem }) {
   );
 }
 
-// Cada tela de login aceita só o seu papel; a conta do outro tipo é mandada para a tela certa
-const TELA_CERTA: Record<string, string> = {
-  ADMIN: "Esta é uma conta de administrador. Entre por “Logar como administrador”.",
-  ANALYST: "Esta conta não é de administrador. Entre pelo login comum.",
-};
-
-export default function FormLogin({ papeis }: { papeis: string[] }) {
+export default function FormLogin() {
   const [mensagem, setMensagem] = useState<Mensagem>(null);
   const [enviando, setEnviando] = useState(false);
+  const [mostrarSenha, setMostrarSenha] = useState(false);
+  const router = useRouter();
 
   async function entrar(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -34,20 +40,25 @@ export default function FormLogin({ papeis }: { papeis: string[] }) {
     setMensagem(null);
     try {
       const token = await login(String(dados.get("email")), String(dados.get("senha")));
-      if (!papeis.includes(token.papel)) {
-        // não guarda o token: o login só vale na tela do próprio papel
-        setMensagem({ tipo: "erro", texto: TELA_CERTA[token.papel] ?? "Esta conta não tem acesso por aqui." });
+      salvarToken(token.access_token);
+      // O papel vem do backend (lido do banco), não do formulário
+      const usuario = await usuarioLogado();
+      salvarUsuario(usuario);
+      // sessão do painel de estatísticas (dashboard) no mesmo login
+      if (PAPEIS_DO_PAINEL.includes(usuario.papel)) {
+        salvarSessaoPainel(token.access_token, token.expires_in);
+      }
+      if (usuario.papel === "ADMIN") {
+        router.push("/admin/pesquisas");
         return;
       }
-      salvarToken(token.access_token);
-      if (PAPEIS_DO_PAINEL.includes(token.papel)) {
+      if (usuario.papel === "ANALYST") {
         setMensagem({ tipo: "ok", texto: "Login realizado. Abrindo o painel..." });
-        salvarSessaoPainel(token.access_token, token.expires_in_minutes);
         // replace: a tela de login não fica no histórico do botão Voltar
         window.location.replace(URL_PAINEL);
         return;
       }
-      setMensagem({ tipo: "ok", texto: "Login realizado com sucesso." });
+      setMensagem({ tipo: "ok", texto: "Login realizado." });
     } catch (err) {
       setMensagem({
         tipo: "erro",
@@ -63,18 +74,61 @@ export default function FormLogin({ papeis }: { papeis: string[] }) {
       <form className="auth-form" onSubmit={entrar}>
         <label>
           E-mail
-          <input name="email" type="email" required maxLength={200} autoComplete="email" />
-        </label>
-        <label>
-          Senha
           <input
-            name="senha"
-            type="password"
+            name="email"
+            type="email"
             required
-            maxLength={SENHA_MAX}
-            autoComplete="current-password"
+            maxLength={200}
+            autoComplete="email"
+            placeholder="seu@email.com.br"
           />
         </label>
+        <div className="auth-field">
+          <div className="password-label-row">
+            <label htmlFor="campo-senha">Senha</label>
+            <button
+              type="button"
+              className="password-toggle-inline"
+              onClick={() => setMostrarSenha((v) => !v)}
+              aria-label={mostrarSenha ? "Ocultar senha" : "Mostrar senha"}
+              aria-pressed={mostrarSenha}
+            >
+              {mostrarSenha ? (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+                  <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+                  <line x1="1" y1="1" x2="23" y2="23" />
+                </svg>
+              ) : (
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                  <circle cx="12" cy="12" r="3" />
+                </svg>
+              )}
+              <span>{mostrarSenha ? "Ocultar senha" : "Ver senha"}</span>
+            </button>
+          </div>
+          <div className="password-input-wrap">
+            <input
+              id="campo-senha"
+              name="senha"
+              type={mostrarSenha ? "text" : "password"}
+              required
+              maxLength={SENHA_MAX}
+              autoComplete="current-password"
+              placeholder="Digite sua senha"
+            />
+            <button
+              type="button"
+              className="password-toggle-addon"
+              onClick={() => setMostrarSenha((v) => !v)}
+              aria-label={mostrarSenha ? "Ocultar senha" : "Ver senha"}
+              title={mostrarSenha ? "Ocultar senha" : "Ver senha"}
+            >
+              {mostrarSenha ? "Ocultar" : "Ver"}
+            </button>
+          </div>
+        </div>
         <button className="btn-primario" type="submit" disabled={enviando}>
           {enviando ? "Entrando..." : "Entrar"}
         </button>

@@ -701,3 +701,179 @@ h1, h2, h3 {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
   .carregando-spinner { animation-duration: 2s !important; animation-iteration-count: infinite !important; }
 }
+
+/* ============================================================
+   TELAS DO TIME no visual novo: menu do ADMIN, senha, gestão de
+   pesquisas (/admin/pesquisas), resposta pública (/pesquisa/[token]) e 404
+   ============================================================ */
+
+/* ---------- menu: ADMIN logado ---------- */
+.nav-user-group { display: inline-flex; align-items: center; gap: 6px; }
+.nav-user-name { font-weight: 600; color: var(--ink); }
+.nav-logout-btn {
+  min-height: 36px; padding: 0 14px; border: 1px solid var(--line2); border-radius: 999px;
+  background: transparent; color: var(--ink-2); font: 600 0.85rem var(--ff-sans); cursor: pointer;
+  transition: border-color 0.2s, color 0.2s;
+}
+.nav-logout-btn:hover { border-color: var(--erro); color: var(--erro); }
+.mobile-nav .nav-user-group { justify-content: space-between; border-bottom: 1px solid var(--line); }
+.mobile-nav .nav-user-group .nav-link { border-bottom: 0; }
+
+/* ---------- login: senha com "Ver senha" ---------- */
+.auth-field { display: flex; flex-direction: column; gap: 0.4rem; }
+.password-label-row { display: flex; align-items: center; justify-content: space-between; font-size: 0.9rem; font-weight: 600; }
+.password-toggle-inline {
+  display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px; border: 0; border-radius: 6px;
+  background: none; color: var(--accent); font: 600 0.82rem var(--ff-sans); cursor: pointer;
+}
+.password-toggle-inline:hover { text-decoration: underline; }
+.password-input-wrap { display: flex; gap: 8px; }
+.password-input-wrap input { flex: 1; min-width: 0; }
+/* o botão "Ver" ao lado do campo repete o "Ver senha" de cima: fica só um */
+.password-toggle-addon { display: none; }
+
+/* ---------- gestão de pesquisas (ADMIN) ---------- */
+.survey-admin {
+  width: 100%; max-width: 1040px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px;
+  padding: clamp(40px, 6vw, 72px) max(24px, env(safe-area-inset-right, 0px)) 80px max(24px, env(safe-area-inset-left, 0px));
+}
+.survey-admin-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; flex-wrap: wrap; }
+.survey-admin .page-title { margin-bottom: 0.5rem; }
+.survey-eyebrow { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); margin-bottom: 0.5rem; }
+.survey-panel, .survey-card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: clamp(20px, 3vw, 28px);
+}
+.survey-panel { box-shadow: var(--sombra); }
+.survey-panel-title { font-size: 1.25rem; font-weight: 800; margin-bottom: 1rem; }
+.survey-label { display: block; font-size: 0.9rem; font-weight: 600; margin-bottom: 0.6rem; }
+.survey-nichos { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 1.4rem; }
+.survey-nichos .btn-primario, .survey-nichos .survey-outline-button { margin-top: 0; min-height: 42px; width: auto; }
+.survey-form { display: flex; flex-direction: column; gap: 1.1rem; }
+.survey-form label { display: flex; flex-direction: column; gap: 0.4rem; font-size: 0.9rem; font-weight: 600; }
+.survey-form input, .survey-form textarea {
+  font: 400 1rem var(--ff-sans); padding: 12px 14px; border: 1px solid var(--line2); border-radius: 10px;
+  background: var(--surface); color: var(--ink); resize: vertical; transition: border-color 0.2s, box-shadow 0.2s;
+}
+.survey-form input:hover, .survey-form textarea:hover { border-color: var(--ink-2); }
+.survey-form input:focus, .survey-form textarea:focus { outline: none; border-color: var(--accent-2); box-shadow: 0 0 0 4px var(--accent-soft); }
+.survey-optional { color: var(--muted); font-weight: 400; }
+.survey-submit { align-self: flex-start; }
+.survey-outline-button, .survey-refresh {
+  min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--line2);
+  background: var(--surface); color: var(--ink); font: 600 0.88rem var(--ff-sans); cursor: pointer;
+  transition: border-color 0.2s, color 0.2s;
+}
+.survey-outline-button:hover, .survey-refresh:hover { border-color: var(--accent); color: var(--accent); }
+.survey-outline-button:disabled, .survey-refresh:disabled { opacity: 0.6; cursor: wait; }
+.survey-alert { padding: 12px 14px; border-radius: 10px; font-size: 0.9rem; }
+.survey-alert.error { background: rgba(180, 35, 24, 0.07); color: var(--erro); }
+.survey-alert.error a { text-decoration: underline; margin-left: 0.4rem; }
+.survey-alert.success { background: rgba(21, 128, 61, 0.08); color: var(--ok); }
+.survey-list-heading { display: flex; justify-content: space-between; align-items: flex-end; gap: 1rem; margin-bottom: 14px; }
+.survey-list-heading .survey-panel-title { margin-bottom: 0; }
+.survey-empty { padding: 32px; text-align: center; color: var(--muted); border: 1px dashed var(--line2); border-radius: var(--r); background: var(--surface); }
+.survey-cards { display: flex; flex-direction: column; gap: 14px; }
+.survey-card { transition: border-color 0.2s; }
+.survey-card:hover { border-color: var(--line2); }
+.survey-card-heading { display: flex; justify-content: space-between; gap: 1rem; }
+.survey-card-heading h3 { font-size: 1.12rem; font-weight: 800; }
+.survey-card-heading p { font-size: 0.92rem; color: var(--muted); margin-top: 0.35rem; }
+.survey-open-question { font-size: 0.85rem !important; margin-top: 0.2rem !important; }
+.survey-status {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.04em; padding: 4px 10px; border-radius: 999px;
+  height: fit-content; white-space: nowrap;
+}
+.survey-status.rascunho { background: var(--paper); color: var(--muted); box-shadow: inset 0 0 0 1px var(--line2); }
+.survey-status.publicada { background: rgba(23, 160, 90, 0.12); color: var(--ok); }
+.survey-status.pausada { background: rgba(239, 161, 49, 0.16); color: #9A5B08; }
+.survey-status.arquivada { background: rgba(15, 28, 46, 0.08); color: var(--ink-2); }
+.survey-version { font-size: 0.8rem; color: var(--muted); margin: 0.6rem 0 1rem; }
+.survey-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.survey-links { margin-top: 1.2rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.survey-links h4 { font-size: 0.72rem; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); margin-bottom: 0.5rem; }
+.survey-link-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap;
+  font-size: 0.85rem; padding: 10px 0; border-bottom: 1px solid var(--line);
+}
+.survey-link-row:last-child { border-bottom: none; }
+.survey-link-info { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.survey-link-row a { color: var(--accent); font-family: ui-monospace, Consolas, monospace; font-size: 0.82rem; word-break: break-all; }
+.survey-link-row a:hover { text-decoration: underline; }
+.survey-link-type { font-size: 0.68rem; font-weight: 700; letter-spacing: 0.04em; padding: 3px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); }
+.survey-link-used { font-size: 0.75rem; color: var(--muted); }
+.survey-link-delete, .survey-danger-button {
+  font: 600 0.82rem var(--ff-sans); padding: 0 14px; min-height: 34px; border-radius: 999px; cursor: pointer;
+  border: 1px solid rgba(180, 35, 24, 0.3); background: transparent; color: var(--erro); transition: background 0.2s, border-color 0.2s;
+}
+.survey-danger-button { min-height: 40px; font-size: 0.88rem; }
+.survey-link-delete:hover, .survey-danger-button:hover { background: rgba(180, 35, 24, 0.07); border-color: var(--erro); }
+.survey-link-delete:disabled, .survey-danger-button:disabled { opacity: 0.6; cursor: wait; }
+.survey-edit-box { margin: 0.75rem 0 0.5rem; padding: 18px; border-radius: 12px; background: var(--paper); border: 1px solid var(--line); }
+
+/* ---------- resposta pública (cliente, sem login) ---------- */
+.public-survey-wrap {
+  width: 100%; max-width: 640px; margin: 0 auto;
+  padding: clamp(32px, 6vw, 64px) max(16px, env(safe-area-inset-right, 0px)) 72px max(16px, env(safe-area-inset-left, 0px));
+}
+.public-survey-card {
+  display: flex; flex-direction: column; gap: 18px; padding: clamp(22px, 4vw, 34px);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--sombra);
+}
+.public-survey-title { font-size: clamp(1.45rem, 3vw, 1.8rem); font-weight: 800; }
+.public-progress-heading { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); }
+.public-progress-track { height: 6px; border-radius: 999px; background: var(--paper); overflow: hidden; }
+.public-progress-track span { display: block; height: 100%; width: 100%; background: var(--accent); }
+.public-response-form { display: flex; flex-direction: column; gap: 22px; }
+.nps-fieldset { border: none; min-width: 0; }
+.nps-fieldset legend { font-family: var(--ff-titulo); font-size: 1.12rem; font-weight: 700; line-height: 1.35; margin-bottom: 0.4rem; }
+.nps-instruction { font-size: 0.88rem; color: var(--muted); margin-bottom: 1rem; }
+.nps-scale { display: grid; grid-template-columns: repeat(11, minmax(0, 1fr)); gap: 6px; }
+.nps-score {
+  height: 48px; min-width: 0; padding: 0; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line2); background: var(--surface); color: var(--ink);
+  font: 600 1rem var(--ff-sans); font-variant-numeric: tabular-nums;
+  transition: background 0.15s, border-color 0.15s, color 0.15s, transform 0.15s;
+}
+.nps-score:hover { transform: translateY(-2px); border-color: var(--ink-2); }
+.nps-score.detrator.selected { background: var(--det); border-color: var(--det); color: #fff; }
+.nps-score.neutro.selected { background: var(--neu); border-color: var(--neu); color: var(--ink); }
+.nps-score.promotor.selected { background: var(--pro); border-color: var(--pro); color: #fff; }
+.nps-scale-labels { display: flex; justify-content: space-between; font-size: 0.78rem; color: var(--muted); margin-top: 0.5rem; }
+.public-comment-label { display: flex; flex-direction: column; gap: 0.45rem; font-size: 0.95rem; font-weight: 600; }
+.public-comment-label > span:first-of-type { color: var(--muted); font-weight: 400; }
+.public-comment-label textarea {
+  font: 400 1rem var(--ff-sans); padding: 12px 14px; border: 1px solid var(--line2); border-radius: 12px;
+  background: var(--paper); color: var(--ink); resize: vertical;
+}
+.public-comment-label textarea:focus { outline: none; border-color: var(--accent-2); box-shadow: 0 0 0 4px var(--accent-soft); background: var(--surface); }
+.comment-counter { align-self: flex-end; font-size: 0.75rem; color: var(--muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.public-submit { width: 100%; }
+.public-privacy-note { font-size: 0.78rem; color: var(--muted); text-align: center; }
+.public-success { align-items: center; text-align: center; padding: 44px 26px; }
+.public-success-icon {
+  width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center;
+  background: rgba(23, 160, 90, 0.12); color: var(--pro); font-size: 1.8rem; font-weight: 800;
+}
+.public-success p:not(.survey-eyebrow) { color: var(--muted); }
+
+/* ---------- 404 ---------- */
+.not-found-wrap { min-height: calc(100svh - var(--nav-h) - 200px); display: grid; place-items: center; padding: 48px 16px; }
+.not-found-card {
+  max-width: 460px; width: 100%; text-align: center; padding: 40px 32px; display: flex; flex-direction: column;
+  align-items: center; gap: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 20px; box-shadow: var(--sombra);
+}
+.not-found-code { font-family: var(--ff-titulo); font-size: 4rem; font-weight: 800; line-height: 1; color: var(--accent); }
+.not-found-title { font-size: 1.5rem; font-weight: 800; }
+.not-found-text { font-size: 0.95rem; color: var(--muted); line-height: 1.6; }
+.not-found-btn { display: inline-flex; align-items: center; width: auto; }
+
+@media (max-width: 768px) {
+  .survey-admin-heading, .survey-list-heading, .survey-card-heading { flex-direction: column; align-items: flex-start; }
+  .survey-actions { width: 100%; }
+  .survey-actions button { flex: 1 1 auto; }
+}
+@media (max-width: 520px) {
+  .nps-scale { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .survey-submit, .survey-refresh { width: 100%; }
+  .nav-user-group { justify-content: space-between; width: 100%; }
+}
