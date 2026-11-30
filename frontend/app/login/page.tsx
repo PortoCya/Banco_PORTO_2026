@@ -101,7 +101,7 @@ export default function Login() {
             <MensagemAuth mensagem={mensagem} />
           </>
         ) : (
-          <FormLogin />
+          <FormLogin papeis={["ANALYST"]} />
         )}
       </div>
     </section>

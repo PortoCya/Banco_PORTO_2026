@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
-import { ApiError, login, salvarToken } from "@/lib/api";
+import { ApiError, PAPEIS_DO_PAINEL, URL_PAINEL, login, salvarSessaoPainel, salvarToken } from "@/lib/api";
 
 export const SENHA_MIN = 12;
 export const SENHA_MAX = 128;
@@ -17,7 +17,13 @@ export function MensagemAuth({ mensagem }: { mensagem: Mensagem }) {
   );
 }
 
-export default function FormLogin() {
+// Cada tela de login aceita só o seu papel; a conta do outro tipo é mandada para a tela certa
+const TELA_CERTA: Record<string, string> = {
+  ADMIN: "Esta é uma conta de administrador. Entre por “Logar como administrador”.",
+  ANALYST: "Esta conta não é de administrador. Entre pelo login comum.",
+};
+
+export default function FormLogin({ papeis }: { papeis: string[] }) {
   const [mensagem, setMensagem] = useState<Mensagem>(null);
   const [enviando, setEnviando] = useState(false);
 
@@ -28,7 +34,19 @@ export default function FormLogin() {
     setMensagem(null);
     try {
       const token = await login(String(dados.get("email")), String(dados.get("senha")));
+      if (!papeis.includes(token.papel)) {
+        // não guarda o token: o login só vale na tela do próprio papel
+        setMensagem({ tipo: "erro", texto: TELA_CERTA[token.papel] ?? "Esta conta não tem acesso por aqui." });
+        return;
+      }
       salvarToken(token.access_token);
+      if (PAPEIS_DO_PAINEL.includes(token.papel)) {
+        setMensagem({ tipo: "ok", texto: "Login realizado. Abrindo o painel..." });
+        salvarSessaoPainel(token.access_token, token.expires_in_minutes);
+        // replace: a tela de login não fica no histórico do botão Voltar
+        window.location.replace(URL_PAINEL);
+        return;
+      }
       setMensagem({ tipo: "ok", texto: "Login realizado com sucesso." });
     } catch (err) {
       setMensagem({

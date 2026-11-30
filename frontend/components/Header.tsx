@@ -31,16 +31,24 @@ export default function Header() {
   return (
     <header className="site-header">
       <div className="header-inner">
-        <Link href="/" className="logo">
-          <span className="logo-name">KEYCORE</span>
-          <span className="logo-tagline">Pesquisa de satisfação</span>
+        <Link href="/" className="logo" aria-label="KeyCore, página inicial">
+          <span className="logo-mark" aria-hidden>
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="logo-texto">
+            <span className="logo-name">KEYCORE</span>
+            <span className="logo-tagline">Pesquisa de satisfação</span>
+          </span>
         </Link>
         {/* Links do menu */}
         <nav className="main-nav">{links}</nav>
         <button
           className="menu-toggle"
-          aria-label="Menu"
+          aria-label={aberto ? "Fechar menu" : "Abrir menu"}
           aria-expanded={aberto}
+          aria-controls="menu-celular"
           onClick={() => setAberto((a) => !a)}
         >
           <span />
@@ -49,7 +57,9 @@ export default function Header() {
         </button>
       </div>
       {/* Menu do celular */}
-      <div className={`mobile-nav${aberto ? " open" : ""}`}>{links}</div>
+      <nav id="menu-celular" className={`mobile-nav${aberto ? " open" : ""}`} aria-label="Menu">
+        {links}
+      </nav>
     </header>
   );
 }

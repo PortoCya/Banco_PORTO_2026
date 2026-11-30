@@ -5,6 +5,7 @@ Instalar:  pip install -r requirements-dashboard.txt
 Rodar:     streamlit run dashboard/nps_dashboard.py   (a partir da raiz do projeto,
            para pegar o tema de .streamlit/config.toml)
 """
+import time
 from html import escape
 
 import numpy as np
@@ -13,93 +14,212 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
+from urllib.parse import unquote
+
+from autenticacao import COOKIE_PAINEL, URL_LOGIN_SITE, URL_SAIR, ErroLogin, sessao_por_token
 from gemini_service import (
-    LIMITE_POR_EXECUCAO, MODELO, PROMPT_VERSAO, analisar_comentarios, ia_configurada,
+    PROMPT_VERSAO, analisar_comentarios, ia_configurada,
 )
 
-st.set_page_config(page_title="NPS", layout="wide")
+st.set_page_config(page_title="Painel NPS · KeyCore", layout="wide")
 
 # Cores que funcionam nos dois temas (claro/escuro em .streamlit/config.toml).
 # Não dependem do tema ativo: o Streamlit não reexecuta o script ao trocar de
 # tema, então qualquer cor escolhida em Python ficaria presa no tema antigo.
 # Fundos, textos e eixos ficam por conta do Streamlit/Plotly (theme="streamlit");
 # no CSS, texto herda a cor do tema e fundos/bordas são cinzas translúcidos.
-GREEN, RED, BLUE = "#00C060", "#F25555", "#4F7FBF"
+# Paleta igual à do site (frontend/app/globals.css): as três faixas do NPS
+# e o verde-azulado de destaque, num tom que lê bem no claro e no escuro.
+GREEN, NEU, RED = "#17A05A", "#EFA131", "#E5484D"   # promotor, neutro, detrator
+ACCENT = "#0A8780"
 GRAY = "rgba(128, 128, 128, 0.35)"   # translúcido: cinza neutro no claro e no escuro
-LINE = "#8B7CF6"                     # linha da pontuação e links, legível nos dois fundos
+LINE = ACCENT                        # linha da pontuação e links
 MUTED = "#8A8A93"
 UP, DOWN = "#16A34A", "#EF4444"      # variação dos KPIs
 
 st.markdown(
     f"""
     <style>
-    .block-container {{ padding: 1.5rem 2rem 3rem; max-width: 1400px; }}
+    /* Superfícies iguais às do site. O Streamlit põe color-scheme claro/escuro no .stApp,
+       então light-dark() troca a cor na hora em que o tema muda, sem reexecutar o script. */
+    .stApp {{
+        --surface: light-dark(#FFFFFF, #18222E);
+        --linha: light-dark(rgba(15, 28, 46, .10), rgba(230, 236, 233, .12));
+        --suave: light-dark(#5B6875, #9AA8A3);
+        --trilho: light-dark(#E8EDEB, #263240);
+        --sombra: 0 1px 2px light-dark(rgba(15, 28, 46, .05), transparent),
+                  0 10px 28px light-dark(rgba(15, 28, 46, .06), transparent);
+    }}
+
+    /* 3.5rem no topo: a barra fixa do Streamlit (menu ⋮) cobre o começo da página */
+    .block-container {{ padding: 3.5rem 2rem 3rem; max-width: 1320px; }}
+
+    /* barra superior do painel */
+    .topo {{ display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 20px;
+             padding:12px 16px 12px 20px; margin-bottom:6px; border-radius:14px;
+             background:var(--surface); border:1px solid var(--linha); box-shadow:var(--sombra); }}
+    .topo-marca {{ display:flex; align-items:center; gap:14px; }}
+    .topo-sep {{ width:1px; height:22px; background:var(--linha); }}
+    .topo-titulo {{ font-family:'Manrope', sans-serif; font-weight:700; font-size:1rem; color:var(--suave); }}
+    .topo-usuario {{ display:flex; align-items:center; gap:12px; }}
+    .avatar {{ width:36px; height:36px; border-radius:50%; display:grid; place-items:center;
+               font-family:'Manrope', sans-serif; font-weight:800; font-size:.85rem; color:#fff;
+               background:{ACCENT}; }}
+    .topo .usuario {{ text-align:left; }}
+    .botao-link {{ display:inline-flex; align-items:center; justify-content:center; min-height:38px;
+                   padding:0 16px; border-radius:999px; font-weight:600; font-size:.88rem;
+                   text-decoration:none !important; transition:background .2s, border-color .2s, color .2s; }}
+    .botao-link.contorno {{ border:1px solid var(--linha); color:inherit !important; }}
+    .botao-link.contorno:hover {{ border-color:{ACCENT}; color:{ACCENT} !important; }}
+    .botao-link.cheio {{ width:100%; min-height:44px; background:{ACCENT}; color:#fff !important; }}
+    .botao-link.cheio:hover {{ background:#086F69; }}
+    .botao-link:focus-visible {{ outline:2px solid {ACCENT}; outline-offset:2px; }}
+
+    /* abas como navegação: pílulas dentro de uma barra */
+    .stTabs [role="tablist"] {{ gap:4px; padding:4px; border-radius:12px; width:fit-content;
+                                background:var(--surface); border:1px solid var(--linha); }}
+    .stTabs [data-testid="stTab"] {{ padding:8px 18px; border-radius:9px; height:auto; }}
+    .stTabs [data-testid="stTab"] p {{ font-weight:600; font-size:.92rem; color:var(--suave); }}
+    .stTabs [data-testid="stTab"]:hover p {{ color:inherit; }}
+    .stTabs [data-testid="stTab"][aria-selected="true"] {{ background:color-mix(in srgb, {ACCENT} 12%, transparent); }}
+    .stTabs [data-testid="stTab"][aria-selected="true"] p {{ color:{ACCENT}; }}
+    .stTabs .react-aria-SelectionIndicator {{ display:none; }}
+
+    /* filtros num card mais baixo */
+    [class*="st-key-card-filtros"] {{ padding:12px 18px 14px !important; }}
+    /* caixas de seleção com fundo e contorno próprios (no card branco elas sumiam) */
+    [class*="st-key-card-filtros"] [data-testid="stSelectbox"] [role="group"] {{
+        background:light-dark(#F3F6F5, #0F1720); border-color:var(--linha) !important; border-radius:10px; }}
+    [class*="st-key-card-filtros"] [data-testid="stSelectbox"] [role="group"]:hover {{
+        border-color:{ACCENT} !important; }}
+
+    /* cards lado a lado com a mesma altura */
+    [data-testid="stColumn"] [data-testid="stLayoutWrapper"]:has(> [class*="st-key-card-"]) {{ flex:1 1 auto; }}
+    [class*="st-key-card-filtros"] label p {{ font-size:.75rem; font-weight:600; letter-spacing:.06em;
+                                              text-transform:uppercase; color:var(--suave); }}
+
+    /* marca e cabeçalho (iguais ao site) */
+    .marca {{ display:flex; align-items:center; gap:10px; }}
+    .logo-mark {{ display:inline-flex; align-items:flex-end; gap:3px; height:22px; }}
+    .logo-mark i {{ display:block; width:6px; border-radius:2px; }}
+    .logo-mark i:nth-child(1) {{ height:9px;  background:{RED}; }}
+    .logo-mark i:nth-child(2) {{ height:15px; background:{NEU}; }}
+    .logo-mark i:nth-child(3) {{ height:22px; background:{GREEN}; }}
+    .marca-nome {{ font-family:'Manrope', sans-serif; font-weight:800; letter-spacing:.04em; font-size:1.05rem; }}
+    .eyebrow {{ font-size:.75rem; font-weight:600; letter-spacing:.12em; text-transform:uppercase;
+                color:{ACCENT}; margin:0; }}
+    .usuario {{ text-align:right; line-height:1.3; font-weight:600; overflow-wrap:anywhere; }}
+    .usuario span {{ display:block; font-size:.78rem; font-weight:500; color:{MUTED}; }}
+
+    /* tela de login */
+    .login-topo {{ display:grid; gap:10px; margin:8vh 0 18px; }}
+    .login-titulo {{ font-size:2.2rem !important; font-weight:800 !important; padding:0 !important;
+                     letter-spacing:-.02em; }}
+    .login-texto {{ color:{MUTED}; margin:0; }}
+    .login-escala {{ display:grid; grid-template-columns:repeat(11, minmax(0, 1fr)); gap:4px; margin-top:6px; }}
+    .login-escala span {{ display:grid; place-items:center; height:30px; border-radius:6px;
+                          font-size:.78rem; font-weight:700; color:#fff; }}
 
     /* KPIs: grid que quebra sozinho conforme a largura */
     .kpi-grid {{ display:grid; gap:16px; margin:8px 0 16px;
                 grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); }}
-    .kpi {{ background:rgba(128,128,128,.06); border:1px solid rgba(128,128,128,.2);
-           border-radius:8px; padding:16px 18px; }}
-    .kpi .t {{ color:{MUTED}; font-size:.9rem; }}
+    .kpi {{ background:var(--surface); border:1px solid var(--linha); box-shadow:var(--sombra);
+           border-radius:14px; padding:18px 20px; }}
+    .kpi .t {{ color:var(--suave); font-size:.88rem; font-weight:500; }}
     .kpi .row {{ display:flex; justify-content:space-between;
                 align-items:baseline; margin-top:8px; }}
-    .kpi .v {{ font-size:1.6rem; font-weight:600; }}
+    .kpi .v {{ font-family:'Manrope', sans-serif; font-size:1.75rem; font-weight:800;
+              letter-spacing:-.02em; font-variant-numeric:tabular-nums; }}
     .kpi .d {{ font-size:.8rem; font-weight:600; }}
 
     /* legenda do donut */
-    .legend-item {{ margin:14px 0; font-size:1.05rem; }}
+    .legend-item {{ margin:14px 0; font-size:1rem; display:grid; grid-template-columns:12px 1fr;
+                     column-gap:10px; align-items:center; }}
+    .legend-item .ponto {{ width:10px; height:10px; border-radius:50%; }}
+    .legend-item b {{ grid-column:2; font-family:'Manrope', sans-serif; font-size:1.15rem; }}
+
+    /* cards de seção (st.container com borda) com a superfície do site */
+    /* todo st.container(border=True, key="card-...") vira um card do site */
+    [class*="st-key-card-"] {{
+        background:var(--surface); border:1px solid var(--linha) !important; box-shadow:var(--sombra);
+        border-radius:14px !important; padding:20px 22px !important; }}
+
+    /* card do NPS */
+    .nps-topo {{ display:flex; align-items:baseline; flex-wrap:wrap; gap:12px 16px; margin-top:6px; }}
+    .nps-valor {{ font-family:'Manrope', sans-serif; font-size:4rem; font-weight:800; line-height:1;
+                  letter-spacing:-.03em; font-variant-numeric:tabular-nums; }}
+    .nps-zona {{ font-size:.85rem; font-weight:700; padding:5px 12px; border-radius:999px;
+                 color:var(--c); background:color-mix(in srgb, var(--c) 14%, transparent); }}
+    .nps-conta {{ color:var(--suave); margin:12px 0 26px; font-size:.95rem; font-variant-numeric:tabular-nums; }}
+    .nps-regua {{ position:relative; height:12px; }}
+    .nps-zonas {{ display:flex; height:12px; border-radius:999px; overflow:hidden; gap:2px; }}
+    .nps-zonas span {{ display:block; height:100%; opacity:.30; }}
+    .nps-zonas span.atual {{ opacity:1; }}
+    .nps-marca {{ position:absolute; top:-6px; width:6px; height:24px; margin-left:-3px; border-radius:3px;
+                  background:light-dark(#0F1C2E, #E6ECE9); box-shadow:0 0 0 3px var(--surface); }}
+    .nps-escala {{ position:relative; height:18px; margin-top:10px; font-size:.75rem; color:var(--suave);
+                   font-variant-numeric:tabular-nums; }}
+    .nps-escala span {{ position:absolute; transform:translateX(-50%); }}
+    .nps-escala span:first-child {{ transform:none; }}
+    .nps-escala span:last-child {{ transform:translateX(-100%); }}
+    .nps-legenda {{ display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:22px; font-size:.82rem; color:var(--suave); }}
+    .nps-legenda i {{ display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; }}
+
+    /* títulos das seções menores, como no site */
+    [data-testid="stHeadingWithActionElements"] h3 {{ font-size:1.25rem; font-weight:800;
+                                                       letter-spacing:-.01em; }}
+
+    /* abas: padrão do Streamlit, sublinhadas na cor de destaque do tema */
+    .stTabs [data-baseweb="tab"] {{ font-weight:600; }}
 
     /* mobile */
     @media (max-width: 640px) {{
-        .block-container {{ padding: 1rem .75rem 2rem; }}
+        .block-container {{ padding: 3.5rem .75rem 2rem; }}
         .kpi-grid {{ grid-template-columns: repeat(2, 1fr); gap:10px; }}
         .kpi {{ padding:12px; }}
         .kpi .v {{ font-size:1.3rem; }}
         h1 {{ font-size:1.6rem !important; }}
+        .usuario {{ text-align:left; }}
     }}
 
     /* ---------- cards de resposta (melhores/piores) ---------- */
-    .resp-card {{ border:1px solid rgba(128,128,128,.2); border-radius:8px;
-                  padding:12px 14px; margin-bottom:10px; }}
+    .resp-card {{ border:1px solid var(--linha); border-radius:10px; padding:14px 16px; margin-bottom:10px; }}
     .resp-top {{ display:flex; align-items:center; gap:10px; }}
-    .resp-top .nota {{ color:#fff; font-weight:700; border-radius:6px;
-                       min-width:30px; text-align:center; padding:2px 6px; }}
-    .resp-meta {{ color:{MUTED}; font-size:.8rem; }}
-    .resp-txt {{ margin:8px 0 6px; line-height:1.4; }}
-    .resp-ia {{ color:{MUTED}; font-size:.8rem; }}
+    .resp-top .nota {{ color:#fff; font-weight:700; border-radius:6px; min-width:30px; text-align:center;
+                       padding:2px 6px; font-variant-numeric:tabular-nums; }}
+    .resp-meta {{ color:var(--suave); font-size:.8rem; }}
+    .resp-txt {{ margin:10px 0 12px; line-height:1.45; }}
+    .chips {{ display:flex; flex-wrap:wrap; gap:6px; }}
+    .chip {{ display:inline-flex; align-items:center; gap:6px; font-size:.75rem; font-weight:600;
+             padding:3px 10px; border-radius:999px; border:1px solid var(--linha); color:var(--suave); }}
+    .chip i {{ width:7px; height:7px; border-radius:50%; }}
+    .chip.motivo {{ color:{RED}; border-color:color-mix(in srgb, {RED} 30%, transparent);
+                    background:color-mix(in srgb, {RED} 7%, transparent); }}
+    .chip.incerta {{ border-style:dashed; }}
 
-    /* ---------- tabela de tags ---------- */
-    .tags-table {{ width:100%; margin-top:8px; }}
-    .tags-head, .tags-row {{
-        display:grid; align-items:center; column-gap:16px;
-        grid-template-columns: 2.2fr 1fr 1fr 3fr 1.3fr 32px;
-        padding: 0 20px;
-    }}
-    .tags-head {{ background:rgba(128,128,128,.12); height:56px; font-weight:600;
-                  border-radius:6px; }}
-    .tags-row {{ min-height:84px; border-bottom:1px solid rgba(128,128,128,.2); }}
-    .tags-row:hover {{ background:rgba(128,128,128,.06); }}
-    .tags-row a {{ color:{LINE}; text-decoration:underline; font-weight:500; }}
-    .tags-row .menu {{ text-align:center; font-size:1.4rem; }}
-    .bar {{ display:flex; height:7px; border-radius:4px; overflow:hidden;
-            background:rgba(128,128,128,.15); }}
+    /* ---------- tabelas em HTML (tags e motivos) ---------- */
+    .tabela {{ width:100%; margin-top:4px; }}
+    .tabela-head, .tabela-row {{ display:grid; align-items:center; column-gap:16px; padding:0 4px;
+                                 grid-template-columns:var(--cols); }}
+    .tabela-head {{ min-height:40px; border-bottom:1px solid var(--linha); font-size:.72rem; font-weight:600;
+                    letter-spacing:.08em; text-transform:uppercase; color:var(--suave); }}
+    .tabela-row {{ min-height:60px; border-bottom:1px solid var(--linha); font-variant-numeric:tabular-nums; }}
+    .tabela-row:last-child {{ border-bottom:0; }}
+    .tabela-row.vazia {{ color:var(--suave); }}
+    .tabela-row .nome {{ font-weight:600; }}
+    .tabela .num {{ text-align:right; }}
+    .bar {{ display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--trilho); }}
     .bar span {{ display:block; height:100%; }}
     .dot {{ display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }}
     .lbl {{ display:none; }}
 
     @media (max-width: 760px) {{
-        .tags-head {{ display:none; }}
-        .tags-row {{
-            grid-template-columns: 1fr 1fr 1fr; row-gap:8px; padding:14px 12px;
-            grid-template-areas: "name name menu" "resp score sent" "bar bar bar";
-        }}
-        .tags-row .c-name  {{ grid-area:name; font-weight:600; }}
-        .tags-row .c-resp  {{ grid-area:resp; }}
-        .tags-row .c-score {{ grid-area:score; }}
-        .tags-row .c-sent  {{ grid-area:sent; }}
-        .tags-row .c-bar   {{ grid-area:bar; }}
-        .tags-row .menu    {{ grid-area:menu; text-align:right; }}
-        .lbl {{ display:block; font-size:.7rem; color:{MUTED}; text-transform:uppercase; }}
+        .tabela-head {{ display:none; }}
+        .tabela-row {{ grid-template-columns:1fr 1fr 1fr; grid-template-areas:none; row-gap:8px; padding:12px 0; }}
+        .tabela-row > :first-child {{ grid-column:1 / -1; }}
+        .tabela-row > .c-bar {{ grid-column:1 / -1; }}
+        .tabela .num {{ text-align:left; }}
+        .lbl {{ display:block; font-size:.68rem; color:var(--suave); text-transform:uppercase; letter-spacing:.06em; }}
     }}
     </style>
     """,
@@ -108,6 +228,7 @@ st.markdown(
 
 # Fundo transparente: o gráfico fica com o fundo do card/tema; vírgula decimal
 PLOT_LAYOUT = dict(
+    font=dict(family="Inter, sans-serif"),
     paper_bgcolor="rgba(0,0,0,0)",
     plot_bgcolor="rgba(0,0,0,0)",
     separators=",.",
@@ -123,7 +244,7 @@ def calc_nps(promoters: int, passives: int, detractors: int) -> float:
 
 
 SENT_COLOR = {"Positivo": GREEN, "Neutro": MUTED, "Negativo": RED}
-FAIXA_COLOR = {"Promotor": GREEN, "Neutro": MUTED, "Detrator": RED}
+FAIXA_COLOR = {"Promotor": GREEN, "Neutro": NEU, "Detrator": RED}
 
 # Comentários de exemplo por faixa. Os detratores e neutros cobrem as classes de
 # problema da IA (valor, sistema, demora, cobrança indevida, outros).
@@ -252,6 +373,7 @@ def load_exibicoes(seed: int = 23) -> pd.DataFrame:
 SENTIMENTO_LABEL = {"POSITIVO": "Positivo", "NEUTRO": "Neutro", "NEGATIVO": "Negativo"}
 TEMA_LABEL = {"atendimento": "Atendimento", "preco": "Preço", "produto": "Produto",
               "prazo": "Prazo", "usabilidade": "Usabilidade", "outro": "Outro"}
+# "Problema" aparece na tela como "Motivo" (motivo da reclamação)
 PROBLEMA_LABEL = {"valor": "Valor", "sistema": "Sistema", "demora": "Demora",
                   "cobranca_indevida": "Cobrança indevida", "outros": "Outros"}
 STATUS_IA_LABEL = {"CONCLUIDA": "Concluída", "BAIXA_CONFIANCA": "Baixa confiança",
@@ -350,6 +472,11 @@ def ranquear(df: pd.DataFrame, melhores: bool, n: int = 5) -> pd.DataFrame:
 
 def render_filters(key: str) -> tuple[str, str, str]:
     """Filtros de segmento, empresa e período (3 colunas; empilham no mobile)."""
+    with st.container(border=True, key=f"card-filtros-{key}"):
+        return _campos_filtro(key)
+
+
+def _campos_filtro(key: str) -> tuple[str, str, str]:
     f1, f2, f3 = st.columns(3)
     seg = f1.selectbox("Segmento", ["Todos os segmentos", "Empresarial", "PME", "Gratuito"],
                        key=f"{key}_seg")
@@ -368,6 +495,83 @@ def kpi_grid(itens: list[tuple[str, str]]) -> None:
         for t, v in itens
     )
     st.markdown(f'<div class="kpi-grid">{cards}</div>', unsafe_allow_html=True)
+
+
+# Zonas usuais de leitura do NPS: (limite superior, nome, cor)
+ZONAS_NPS = [(0, "Zona crítica", RED), (50, "Aperfeiçoamento", NEU),
+             (75, "Qualidade", ACCENT), (100, "Excelência", GREEN)]
+
+
+def zona_nps(valor: float) -> tuple[str, str]:
+    for limite, nome, cor in ZONAS_NPS:
+        if valor <= limite:
+            return nome, cor
+    return ZONAS_NPS[-1][1], ZONAS_NPS[-1][2]
+
+
+def card_nps(score: float, promotores: int, detratores: int, total: int) -> str:
+    """Número grande, zona, a conta do NPS e uma régua de −100 a +100 com o marcador."""
+    nome, cor = zona_nps(score)
+    valor = f"{score:+.1f}".replace(".", ",") if score else "0"
+    pp, pd_ = round(promotores / total * 100), round(detratores / total * 100)
+    pos = (score + 100) / 2  # −100..100 → 0..100%
+    inicio, segmentos = -100, ""
+    for limite, nome_z, cor_z in ZONAS_NPS:
+        atual = " atual" if nome_z == nome else ""
+        segmentos += (f'<span class="{atual.strip()}" style="width:{(limite - inicio) / 2}%;'
+                      f'background:{cor_z}" title="{nome_z}"></span>')
+        inicio = limite
+    legenda = "".join(f'<span><i style="background:{c}"></i>{n}</span>' for _, n, c in ZONAS_NPS)
+    return (
+        f'<div class="nps-topo"><span class="nps-valor" style="color:{cor}">{valor}</span>'
+        f'<span class="nps-zona" style="--c:{cor}">{nome}</span></div>'
+        f'<div class="nps-conta">{pp}% promotores − {pd_}% detratores</div>'
+        f'<div class="nps-regua"><div class="nps-zonas">{segmentos}</div>'
+        f'<div class="nps-marca" style="left:{pos:.2f}%"></div></div>'
+        '<div class="nps-escala"><span style="left:0">−100</span><span style="left:50%">0</span>'
+        '<span style="left:75%">50</span><span style="left:87.5%">75</span>'
+        '<span style="left:100%">100</span></div>'
+        f'<div class="nps-legenda">{legenda}</div>'
+    )
+
+
+def grafico_historico(df: pd.DataFrame) -> go.Figure:
+    """Em cima a linha do NPS (o que importa); embaixo a composição das respostas."""
+    fig = make_subplots(rows=2, cols=1, shared_xaxes=True, row_heights=[0.66, 0.34],
+                        vertical_spacing=0.1)
+    rotulos = [f"{v:.0f}" for v in df["score"]]
+    estilo = dict(color=ACCENT, width=3)  # reta: curva inventaria valores entre os pontos
+    marcador = dict(size=9, color=ACCENT)
+    # sólida até o penúltimo ponto, tracejada no último (período em andamento)
+    fig.add_scatter(x=df["period"][:-1], y=df["score"][:-1], text=rotulos[:-1], mode="lines+markers+text",
+                    textposition="top center", textfont=dict(family="Manrope, sans-serif", size=13),
+                    line=estilo, marker=marcador, name="NPS", showlegend=False,
+                    hovertemplate="NPS %{y:.1f}<extra></extra>", row=1, col=1)
+    fig.add_scatter(x=df["period"][-2:], y=df["score"][-2:], text=["", rotulos[-1]], mode="lines+markers+text",
+                    textposition="top center", textfont=dict(family="Manrope, sans-serif", size=13),
+                    line={**estilo, "dash": "dash"}, marker=marcador, showlegend=False,
+                    hovertemplate="NPS %{y:.1f}<extra></extra>", row=1, col=1)
+    fig.add_hline(y=0, line=dict(color=GRAY, width=1, dash="dot"), row=1, col=1)
+
+    pct = lambda col: df[col] / df["total"] * 100
+    for col, nome, cor in (("Promotor", "Promotores", GREEN), ("Neutro", "Neutros", NEU),
+                           ("Detrator", "Detratores", RED)):
+        fig.add_bar(x=df["period"], y=pct(col), name=nome, marker_color=cor, marker_line_width=0,
+                    hovertemplate=f"%{{y:.0f}}% {nome.lower()}<extra></extra>", row=2, col=1)
+
+    baixo, alto = df["score"].min(), df["score"].max()
+    fig.update_layout(
+        **PLOT_LAYOUT, barmode="stack", bargap=0.45, height=460,
+        legend=dict(orientation="h", y=-0.12, x=0),
+        margin=dict(t=20, b=10, l=10, r=10),
+    )
+    grade = "rgba(128, 128, 128, 0.14)"
+    fig.update_yaxes(row=1, col=1, title_text="NPS", gridcolor=grade, zeroline=False,
+                     range=[max(-100, baixo - 25), min(100, alto + 25)])
+    fig.update_yaxes(row=2, col=1, title_text="Respostas", range=[0, 100], ticksuffix="%",
+                     tickvals=[0, 50, 100], gridcolor=grade, zeroline=False)
+    fig.update_xaxes(showgrid=False)
+    return fig
 
 
 def fmt_int(n: int) -> str:
@@ -392,19 +596,57 @@ def kpi_grid_delta(itens: list[tuple[str, str, float | None, bool]]) -> None:
     st.markdown(f'<div class="kpi-grid">{cards}</div>', unsafe_allow_html=True)
 
 
-def botao_analise(df: pd.DataFrame, key: str) -> None:
-    """Botão que manda para a IA os comentários de df ainda sem análise válida."""
+PAUSA_APOS_FALHA = 5 * 60  # segundos sem tentar de novo depois de a IA falhar
+
+
+def pendentes_ia(df: pd.DataFrame) -> pd.DataFrame:
+    """Respostas com comentário que ainda não têm análise válida."""
     com_texto = df[df["comentario"].str.strip() != ""]
-    pendentes = com_texto[~com_texto["status_ia"].isin(["Concluída", "Baixa confiança"])]
+    return com_texto[~com_texto["status_ia"].isin(["Concluída", "Baixa confiança"])]
+
+
+def analisar_automatico(df: pd.DataFrame) -> bool:
+    """
+    Manda para a IA o que ainda falta, sem clique. Devolve True se analisou algo.
+
+    Depois de uma falha (cota, IA fora do ar) fica PAUSA_APOS_FALHA sem tentar,
+    para não chamar a IA a cada clique num filtro. Texto já analisado vem do
+    cache do servidor e não gera chamada.
+    """
+    pendentes = pendentes_ia(df)
+    if pendentes.empty or not ia_configurada():
+        return False
+    if time.time() < st.session_state.get("ia_pausada_ate", 0):
+        return False
+    with st.spinner(f"Classificando {plural(len(pendentes), 'comentário novo', 'comentários novos')}..."):
+        novas = analisar_comentarios(dict(zip(pendentes["id"], pendentes["comentario"])))
+    st.session_state["analises_ia"].update(novas)
+    if any(a["status"] == "PENDENTE" for a in novas.values()):
+        st.session_state["ia_pausada_ate"] = time.time() + PAUSA_APOS_FALHA
+    return True
+
+
+def plural(n: int, singular: str, plural_: str) -> str:
+    return f"{fmt_int(n)} {singular if n == 1 else plural_}"
+
+
+def aviso_analise(df: pd.DataFrame, key: str) -> None:
+    """
+    A classificação roda sozinha e não aparece na tela quando está tudo certo.
+    Só avisa quando a chave falta ou quando a IA falhou e há comentários sem classificação.
+    """
     if not ia_configurada():
-        st.button("Gerar análise", disabled=True, width="stretch", key=key)
-        st.warning("Chave do Gemini não encontrada. Defina GEMINI_API_KEY no .env.")
+        st.caption("Classificação automática desligada (falta GEMINI_API_KEY no .env).")
         return
-    if st.button(f"Gerar análise ({len(pendentes)})", type="primary",
-                 disabled=pendentes.empty, width="stretch", key=key):
-        with st.spinner("Analisando comentários com o Gemini..."):
-            novas = analisar_comentarios(dict(zip(pendentes["id"], pendentes["comentario"])))
-        st.session_state["analises_ia"].update(novas)
+    faltam = len(pendentes_ia(df))
+    pausa = st.session_state.get("ia_pausada_ate", 0) - time.time()
+    if faltam == 0 or pausa <= 0:
+        return
+    a1, a2 = st.columns([5, 1], vertical_alignment="center")
+    a1.warning(f"{plural(faltam, 'comentário ainda não foi classificado', 'comentários ainda não foram classificados')}. "
+               f"Nova tentativa em {int(pausa // 60) + 1} min.")
+    if a2.button("Tentar agora", width="stretch", key=key):
+        st.session_state.pop("ia_pausada_ate", None)
         st.rerun()
 
 
@@ -412,25 +654,72 @@ def card_resposta(r) -> str:
     """Card de uma resposta. Comentário vem do cliente: sempre escapado."""
     cor = FAIXA_COLOR[r.faixa]
     if r.status_ia in ("Concluída", "Baixa confiança"):
-        # sem reclamação vem NaN do pandas (que é "verdadeiro"): checar com notna
-        problema = f" · problema: {escape(r.problema_ia)}" if pd.notna(r.problema_ia) else ""
-        ia = (f"{escape(r.sentimento_ia)} · {escape(r.tema_ia)}{problema} · "
-              f"{r.confianca_ia:.0%} de confiança")
-        if r.status_ia == "Baixa confiança":
-            ia += " (baixa, fora das contagens)"
-        if r.justificativa_ia:
-            ia += f'<br><i>{escape(r.justificativa_ia)}</i>'
+        incerta = " incerta" if r.status_ia == "Baixa confiança" else ""
+        titulo = ' title="Classificação com baixa confiança"' if incerta else ""
+        chips = (f'<span class="chip{incerta}"{titulo}>{escape(r.tema_ia)}</span>'
+                 + (f'<span class="chip motivo{incerta}"{titulo}>{escape(r.problema_ia)}</span>'
+                    if pd.notna(r.problema_ia) else "")
+                 + f'<span class="chip{incerta}"{titulo}><i style="background:{SENT_COLOR[r.sentimento_ia]}"></i>'
+                   f'{escape(r.sentimento_ia)}</span>')
     else:
-        ia = escape(str(r.status_ia or "pendente")).lower()
+        chips = '<span class="chip incerta">Aguardando classificação</span>'
     return (
         '<div class="resp-card">'
         f'<div class="resp-top"><span class="nota" style="background:{cor}">{r.nota}</span>'
         f'<span class="resp-meta">{r.faixa} · {r.data:%d/%m/%Y} · {escape(r.empresa)}</span></div>'
         f'<div class="resp-txt">“{escape(r.comentario)}”</div>'
-        f'<div class="resp-ia">🤖 Análise sugerida: {ia}</div>'
+        f'<div class="chips">{chips}</div>'
         "</div>"
     )
 
+
+# ---------------------------------------------------------------- login
+MARCA_HTML = ('<div class="marca"><span class="logo-mark" aria-hidden="true"><i></i><i></i><i></i></span>'
+              '<span class="marca-nome">KEYCORE</span></div>')
+PAPEL_LABEL = {"ADMIN": "Administrador", "ANALYST": "Analista"}
+
+
+def tela_entrar_pelo_site(erro: str | None = None) -> None:
+    """Sem sessão: o login é feito no site, que depois abre o painel já autenticado."""
+    _, meio, _ = st.columns([1, 1.3, 1])
+    with meio:
+        escala = "".join(
+            f'<span style="background:{FAIXA_COLOR[faixa_nps(n)]}">{n}</span>' for n in range(11)
+        )
+        st.markdown(
+            f'<div class="login-topo">{MARCA_HTML}'
+            '<p class="eyebrow">Painel NPS</p>'
+            '<h1 class="login-titulo">Entre pelo site para abrir o painel</h1>'
+            '<p class="login-texto">Use sua conta de administrador ou analista. '
+            'Depois do login, o painel abre sozinho.</p>'
+            f'<div class="login-escala" aria-hidden="true">{escala}</div></div>',
+            unsafe_allow_html=True,
+        )
+        if erro:
+            st.error(erro)
+        # link comum (mesma aba): st.link_button abriria o site numa aba nova
+        st.markdown(f'<a class="botao-link cheio" href="{URL_LOGIN_SITE}" target="_self">Entrar pelo site</a>',
+                    unsafe_allow_html=True)
+
+
+# A sessão vem do cookie gravado pelo site no login: recarregar a página não desloga.
+# O token é conferido na API uma vez por sessão do Streamlit e de novo quando muda ou vence.
+token_cookie = unquote(st.context.cookies.get(COOKIE_PAINEL, "") or "")
+sessao = st.session_state.get("sessao")
+erro_login = None
+if not token_cookie:
+    sessao = None  # sem cookie (nunca entrou ou saiu pelo site)
+elif sessao is None or sessao.token != token_cookie or not sessao.valida():
+    try:
+        sessao = sessao_por_token(token_cookie)
+    except ErroLogin as e:
+        sessao, erro_login = None, str(e)
+
+if sessao is None:
+    st.session_state.pop("sessao", None)
+    tela_entrar_pelo_site(erro_login)
+    st.stop()
+st.session_state["sessao"] = sessao
 
 # ---------------------------------------------------------------- análises da IA (sessão)
 analises = st.session_state.setdefault("analises_ia", {})
@@ -438,11 +727,21 @@ analises = st.session_state.setdefault("analises_ia", {})
 for id_resp in [k for k, a in analises.items() if a.get("versao_prompt") != PROMPT_VERSAO]:
     del analises[id_resp]
 base = aplicar_analises(load_respostas(), analises)
+if analisar_automatico(base):
+    base = aplicar_analises(load_respostas(), analises)
 
 # ---------------------------------------------------------------- cabeçalho
-col_title, col_btn = st.columns([5, 1], vertical_alignment="center")
-col_title.title("NPS")
-col_btn.button("Editar NPS", type="primary", width="stretch")
+iniciais = "".join(p[0] for p in sessao.nome.split()[:2]).upper() or "?"
+st.markdown(
+    '<div class="topo">'
+    f'<div class="topo-marca">{MARCA_HTML}<span class="topo-sep"></span>'
+    '<span class="topo-titulo">Painel NPS</span></div>'
+    f'<div class="topo-usuario"><span class="avatar" aria-hidden="true">{escape(iniciais)}</span>'
+    f'<div class="usuario">{escape(sessao.nome)}<span>{PAPEL_LABEL.get(sessao.papel, sessao.papel)}</span></div>'
+    f'<a class="botao-link contorno" href="{URL_SAIR}" target="_self">Sair</a></div>'
+    "</div>",
+    unsafe_allow_html=True,
+)
 
 tab_overview, tab_responses, tab_tags = st.tabs(["Visão geral", "Respostas", "Tags"])
 
@@ -460,11 +759,11 @@ with tab_overview:
 
     # ------------------------------------------------------------ KPIs
     kpi_grid_delta([
-        ("👁 Total exibido", fmt_int(m_at["exibidas"]), variacao("exibidas"), False),
-        ("💬 Total de respostas", fmt_int(m_at["respostas"]), variacao("respostas"), False),
-        ("📈 Taxa de resposta", f"{m_at['taxa']:.1%}".replace(".", ","), variacao("taxa"), False),
-        ("⊗ Dispensadas", fmt_int(m_at["dispensadas"]), variacao("dispensadas"), True),
-        ("✅ Respostas qualitativas", fmt_int(m_at["qualitativas"]),
+        ("Total exibido", fmt_int(m_at["exibidas"]), variacao("exibidas"), False),
+        ("Total de respostas", fmt_int(m_at["respostas"]), variacao("respostas"), False),
+        ("Taxa de resposta", f"{m_at['taxa']:.1%}".replace(".", ","), variacao("taxa"), False),
+        ("Dispensadas", fmt_int(m_at["dispensadas"]), variacao("dispensadas"), True),
+        ("Respostas qualitativas", fmt_int(m_at["qualitativas"]),
          variacao("qualitativas"), False),
     ])
     st.caption(f"Variação comparada aos {dias} dias anteriores.")
@@ -479,25 +778,11 @@ with tab_overview:
 
         c1, c2 = st.columns(2)
 
-        with c1, st.container(border=True):
-            st.subheader("Pontuação")
-            gauge = go.Figure(
-                go.Indicator(
-                    mode="gauge+number",
-                    value=score,
-                    number={"font": {"color": BLUE, "size": 44}},
-                    gauge={
-                        "axis": {"range": [-100, 100], "tickvals": [-100, 0, 100]},
-                        "bar": {"color": BLUE, "thickness": 0.35},
-                        "bgcolor": GRAY,
-                        "borderwidth": 0,
-                    },
-                )
-            )
-            gauge.update_layout(**PLOT_LAYOUT, height=280, margin=dict(t=30, b=10, l=30, r=30))
-            st.plotly_chart(gauge, width="stretch", config=PLOT_CFG)
+        with c1, st.container(border=True, key="card-nps"):
+            st.subheader("NPS do período")
+            st.markdown(card_nps(score, promoters, detractors, total), unsafe_allow_html=True)
 
-        with c2, st.container(border=True):
+        with c2, st.container(border=True, key="card-respostas"):
             st.subheader("Respostas")
             d1, d2 = st.columns(2, vertical_alignment="center")
             donut = go.Figure(
@@ -505,63 +790,39 @@ with tab_overview:
                     values=[promoters, passives, detractors],
                     labels=["Promotores", "Neutros", "Detratores"],
                     hole=0.78,
-                    marker_colors=[GREEN, GRAY, RED],
+                    marker_colors=[GREEN, NEU, RED],
                     textinfo="none",
                     sort=False,
                 )
             )
+            donut.update_traces(hovertemplate="%{label}: %{value} (%{percent})<extra></extra>")
             donut.update_layout(
-                **PLOT_LAYOUT, height=260, showlegend=False,
-                margin=dict(t=10, b=10, l=10, r=10),
+                **PLOT_LAYOUT, height=230, showlegend=False,
+                margin=dict(t=6, b=6, l=6, r=6),
+                annotations=[dict(
+                    text=f"<b>{fmt_int(total)}</b><br>respostas", showarrow=False,
+                    font=dict(family="Manrope, sans-serif", size=20),
+                )],
             )
             d1.plotly_chart(donut, width="stretch", config=PLOT_CFG)
 
             legend = ""
-            for icon, label, val, color in [
-                ("😊", "Promotores", promoters, GREEN),
-                ("😐", "Neutros", passives, MUTED),
-                ("☹️", "Detratores", detractors, RED),
+            for label, val, color in [
+                ("Promotores", promoters, GREEN),
+                ("Neutros", passives, NEU),
+                ("Detratores", detractors, RED),
             ]:
                 legend += (
-                    f'<div class="legend-item"><span style="color:{color}">{icon}</span> '
-                    f"{label}<br><b>{val} ({val / total:.0%})</b></div>"
+                    f'<div class="legend-item"><span class="ponto" style="background:{color}"></span>'
+                    f"<span>{label}</span><b>{val} ({val / total:.0%})</b></div>"
                 )
             d2.markdown(legend, unsafe_allow_html=True)
 
         # -------------------------------------------------------- Histórico
-        with st.container(border=True):
+        with st.container(border=True, key="card-historico"):
             st.subheader("Histórico do NPS")
-            st.caption("Por dia" if dias <= 7 else "Por semana")
-            df = historico(atual, dias)
-            pct = lambda col: df[col] / df["total"] * 100
-
-            fig = make_subplots(specs=[[{"secondary_y": True}]])
-            # barras empilhadas (% de respostas) -> eixo secundário
-            fig.add_bar(x=df["period"], y=pct("Detrator"), name="Detratores",
-                        marker_color=RED, secondary_y=True)
-            fig.add_bar(x=df["period"], y=pct("Neutro"), name="Neutros",
-                        marker_color=GRAY, secondary_y=True)
-            fig.add_bar(x=df["period"], y=pct("Promotor"), name="Promotores",
-                        marker_color=GREEN, secondary_y=True)
-
-            # linha de pontuação: sólida até o penúltimo ponto, tracejada no último
-            # (o período mais recente ainda está em andamento)
-            fig.add_scatter(x=df["period"][:-1], y=df["score"][:-1], name="Pontuação",
-                            mode="lines+markers", line=dict(color=LINE, shape="spline"),
-                            secondary_y=False)
-            fig.add_scatter(x=df["period"][-2:], y=df["score"][-2:], showlegend=False,
-                            mode="lines+markers", line=dict(color=LINE, dash="dash"),
-                            secondary_y=False)
-
-            fig.update_layout(
-                **PLOT_LAYOUT, barmode="stack", height=400, bargap=0.5,
-                legend=dict(orientation="h", y=1.15, x=0),
-                margin=dict(t=40, b=20, l=10, r=10),
-            )
-            fig.update_yaxes(title_text="Pontuação", range=[-100, 100], secondary_y=False)
-            fig.update_yaxes(title_text="Respostas", range=[0, 100], ticksuffix="%",
-                             showgrid=False, secondary_y=True)
-            st.plotly_chart(fig, width="stretch", config=PLOT_CFG)
+            st.caption(("Por dia" if dias <= 7 else "Por semana") + " · o último ponto é parcial")
+            st.plotly_chart(grafico_historico(historico(atual, dias)), width="stretch", config=PLOT_CFG)
 
 with tab_responses:
     resp = aplicar_filtros(base, *render_filters("rs"))
@@ -569,39 +830,22 @@ with tab_responses:
     if resp.empty:
         st.info("Nenhuma resposta para os filtros escolhidos.")
     else:
-        # -------------------------------------------------------- Análise sugerida (IA)
-        with st.container(border=True):
-            a1, a2 = st.columns([3, 1], vertical_alignment="center")
-            a1.subheader("🤖 Análise sugerida pela IA")
-            a1.caption(
-                f"Gemini `{MODELO}` · prompt `{PROMPT_VERSAO}`. Antes do envio, CPF, e-mail e "
-                "telefone são mascarados; se não der para mascarar com segurança, o comentário "
-                f"não é enviado. Até {LIMITE_POR_EXECUCAO} comentários distintos por vez. "
-                "A IA só sugere: nunca altera a nota nem o NPS."
-            )
-            with a2:
-                botao_analise(resp, "btn_ia")
-
-            falhas = [a["erro"] for a in analises.values() if a["status"] == "PENDENTE" and a["erro"]]
-            if falhas:
-                st.warning(f"{len(falhas)} comentário(s) ficaram pendentes: {falhas[0]}")
-
+        aviso_analise(resp, "btn_ia")
 
         # -------------------------------------------------------- Resumo
         cont = resp["faixa"].value_counts()
         com_texto = (resp["comentario"].str.strip() != "").mean()
         nps = calc_nps(cont.get("Promotor", 0), cont.get("Neutro", 0), cont.get("Detrator", 0))
         kpi_grid([
-            ("📊 NPS do período", f"{nps:.1f}".replace(".", ",")),
-            ("💬 Respostas", f"{len(resp)}"),
-            ("⭐ Nota média", f"{resp['nota'].mean():.1f}".replace(".", ",")),
-            ("✍️ Com comentário", f"{com_texto:.0%}"),
-            # baixa confiança fica fora das contagens
-            ("🤖 Analisadas pela IA", f"{(resp['status_ia'] == 'Concluída').sum()}"),
+            ("NPS do período", f"{nps:+.1f}".replace(".", ",") if nps else "0"),
+            ("Respostas", f"{len(resp)}"),
+            ("Nota média", f"{resp['nota'].mean():.1f}".replace(".", ",")),
+            ("Com comentário", f"{com_texto:.0%}"),
+            ("Detratores", f"{cont.get('Detrator', 0) / len(resp):.0%}"),
         ])
 
         # -------------------------------------------------------- Distribuição
-        with st.container(border=True):
+        with st.container(border=True, key="card-distribuicao"):
             st.subheader("Distribuição das notas")
             dist = resp["nota"].value_counts().reindex(range(11), fill_value=0)
             barras = go.Figure(go.Bar(
@@ -617,78 +861,75 @@ with tab_responses:
 
         # -------------------------------------------------------- Melhores x piores
         m1, m2 = st.columns(2)
-        with m1, st.container(border=True):
-            st.subheader("😊 Melhores respostas")
+        with m1, st.container(border=True, key="card-melhores"):
+            st.subheader("Melhores respostas")
             st.markdown("".join(card_resposta(r) for r in ranquear(resp, True).itertuples()),
                         unsafe_allow_html=True)
-        with m2, st.container(border=True):
-            st.subheader("☹️ Piores respostas")
+        with m2, st.container(border=True, key="card-piores"):
+            st.subheader("Piores respostas")
             st.markdown("".join(card_resposta(r) for r in ranquear(resp, False).itertuples()),
                         unsafe_allow_html=True)
 
-        # -------------------------------------------------------- Problemas por classe
-        with st.container(border=True):
-            st.subheader("🚨 Problemas por classe (análise sugerida)")
-            # só análises concluídas (baixa confiança fica fora das contagens)
+        # -------------------------------------------------------- Motivos de reclamação
+        with st.container(border=True, key="card-problemas"):
+            st.subheader("Motivos de reclamação")
+            # só classificações confiáveis entram na conta (baixa confiança fica fora)
             problemas = resp[(resp["status_ia"] == "Concluída") & resp["problema_ia"].notna()]
             if problemas.empty:
-                st.info("Gere a análise sugerida acima para classificar as reclamações em "
-                        "Valor, Sistema, Demora, Cobrança indevida e Outros.")
+                st.caption("Nenhuma reclamação neste período.")
             else:
-                classes = list(PROBLEMA_LABEL.values())
                 resumo = (
                     problemas.groupby("problema_ia")
                     .agg(reclamacoes=("id", "size"),
                          detratores=("faixa", lambda f: (f == "Detrator").sum()),
                          nota_media=("nota", "mean"))
-                    .reindex(classes, fill_value=0)
-                    .reset_index(names="classe")
+                    .reindex(list(PROBLEMA_LABEL.values()), fill_value=0)
+                    .reset_index(names="motivo")
+                    .sort_values("reclamacoes", ascending=False)
                 )
-                # classe sem reclamação não tem nota média (não é 0)
-                resumo["nota_media"] = resumo["nota_media"].where(resumo["reclamacoes"] > 0)
-                resumo["pct"] = resumo["reclamacoes"] / resumo["reclamacoes"].sum()
-                resumo = resumo.sort_values("reclamacoes", ascending=False)
-
-                st.dataframe(
-                    resumo,
-                    hide_index=True,
-                    width="stretch",
-                    column_config={
-                        "classe": "Classe",
-                        "reclamacoes": st.column_config.NumberColumn("Reclamações", format="%d"),
-                        "detratores": st.column_config.NumberColumn("Detratores", format="%d"),
-                        "nota_media": st.column_config.NumberColumn("Nota média", format="%.1f"),
-                        "pct": st.column_config.ProgressColumn(
-                            "% das reclamações", min_value=0, max_value=1, format="percent"),
-                    },
+                total_rec = int(resumo["reclamacoes"].sum())
+                linhas = ""
+                for m in resumo.itertuples():
+                    pct = m.reclamacoes / total_rec
+                    media = f"{m.nota_media:.1f}".replace(".", ",") if m.reclamacoes else "—"
+                    linhas += (
+                        f'<div class="tabela-row{"" if m.reclamacoes else " vazia"}">'
+                        f'<div class="nome">{escape(m.motivo)}</div>'
+                        f'<div class="num"><span class="lbl">Reclamações</span>{m.reclamacoes}</div>'
+                        f'<div class="c-bar"><div class="bar"><span style="width:{pct:.1%};background:{RED}"></span></div></div>'
+                        f'<div class="num"><span class="lbl">Participação</span>{pct:.0%}</div>'
+                        f'<div class="num"><span class="lbl">Nota média</span>{media}</div>'
+                        f'<div class="num"><span class="lbl">Detratores</span>{m.detratores}</div>'
+                        "</div>"
+                    )
+                st.markdown(
+                    '<div class="tabela" style="--cols:1.6fr .8fr 2.4fr .8fr .8fr .8fr">'
+                    '<div class="tabela-head"><div>Motivo</div><div class="num">Reclamações</div><div></div>'
+                    '<div class="num">Participação</div><div class="num">Nota média</div>'
+                    f'<div class="num">Detratores</div></div>{linhas}</div>',
+                    unsafe_allow_html=True,
                 )
 
-                # respostas de cada classe, piores primeiro
-                for classe in resumo.loc[resumo["reclamacoes"] > 0, "classe"]:
-                    grupo = problemas[problemas["problema_ia"] == classe].sort_values(
+                com_rec = resumo.loc[resumo["reclamacoes"] > 0, "motivo"].tolist()
+                escolhido = st.segmented_control("Ver comentários de", com_rec, default=com_rec[0],
+                                                 key="rs_motivo")
+                if escolhido:
+                    grupo = problemas[problemas["problema_ia"] == escolhido].sort_values(
                         ["nota", "data"], ascending=[True, False])
-                    with st.expander(f"{classe} · {len(grupo)} resposta(s)"):
-                        st.dataframe(
-                            grupo,
-                            hide_index=True,
-                            width="stretch",
-                            column_order=["data", "nota", "faixa", "comentario",
-                                          "justificativa_ia", "confianca_ia"],
-                            column_config={
-                                "data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
-                                "nota": st.column_config.NumberColumn("Nota", format="%d"),
-                                "faixa": "Faixa",
-                                "comentario": st.column_config.TextColumn("Comentário",
-                                                                          width="large"),
-                                "justificativa_ia": st.column_config.TextColumn(
-                                    "Justificativa (sugerida)", width="large"),
-                                "confianca_ia": st.column_config.ProgressColumn(
-                                    "Confiança", min_value=0, max_value=1, format="percent"),
-                            },
-                        )
+                    st.dataframe(
+                        grupo, hide_index=True, width="stretch",
+                        column_order=["data", "nota", "faixa", "comentario", "empresa"],
+                        column_config={
+                            "data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
+                            "nota": st.column_config.NumberColumn("Nota", format="%d"),
+                            "faixa": "Faixa",
+                            "comentario": st.column_config.TextColumn("Comentário", width="large"),
+                            "empresa": "Empresa",
+                        },
+                    )
 
         # -------------------------------------------------------- Todas as respostas
-        with st.container(border=True):
+        with st.container(border=True, key="card-todas"):
             t1, t2, t3 = st.columns([2, 3, 1], vertical_alignment="center")
             t1.subheader("Todas as respostas")
             faixa_sel = t2.segmented_control(
@@ -705,54 +946,49 @@ with tab_responses:
                 ~exp["comentario"].str.match(r"^[=+\-@]"), "'" + exp["comentario"]
             )
             t3.download_button(
-                "⬇ Exportar",
+                "Exportar CSV",
                 exp.to_csv(index=False, sep=";", date_format="%d/%m/%Y").encode("utf-8-sig"),
                 "respostas_nps.csv", "text/csv", width="stretch",
             )
 
+            # classificação ausente aparece como "—" (e não None/NaN)
+            vista = tabela.assign(**{c: tabela[c].fillna("—")
+                                     for c in ("tema_ia", "problema_ia", "sentimento_ia")})
             st.dataframe(
-                tabela,
+                vista,
                 hide_index=True,
                 width="stretch",
                 column_order=["data", "nota", "faixa", "comentario", "empresa",
-                              "sentimento_ia", "tema_ia", "problema_ia", "confianca_ia",
-                              "status_ia", "justificativa_ia"],
+                              "tema_ia", "problema_ia", "sentimento_ia"],
                 column_config={
                     "data": st.column_config.DateColumn("Data", format="DD/MM/YYYY"),
                     "nota": st.column_config.NumberColumn("Nota", format="%d"),
                     "faixa": "Faixa",
                     "comentario": st.column_config.TextColumn("Comentário", width="large"),
                     "empresa": "Empresa",
-                    "sentimento_ia": "Sentimento (sugerido)",
-                    "tema_ia": "Tema (sugerido)",
-                    "problema_ia": "Problema (sugerido)",
-                    "confianca_ia": st.column_config.ProgressColumn(
-                        "Confiança", min_value=0, max_value=1, format="percent"),
-                    "status_ia": "Status da análise",
-                    "justificativa_ia": st.column_config.TextColumn("Justificativa (sugerida)",
-                                                                    width="large"),
+                    "tema_ia": "Tema",
+                    "problema_ia": "Motivo",
+                    "sentimento_ia": "Sentimento",
                 },
             )
-            st.caption(
-                "🤖 Colunas *sugerido*: análise sugerida pela IA. Confiança abaixo de 60% "
-                "fica como baixa confiança e fora das contagens. A IA nunca altera a nota nem o NPS."
-            )
+            st.caption("Tema, motivo e sentimento são uma classificação automática sugerida a partir "
+                       "do comentário. Não alteram a nota nem o NPS.")
 
 with tab_tags:
     dados = aplicar_filtros(base, *render_filters("tg"))
+    aviso_analise(dados, "btn_ia_tg")
 
-    with st.container(border=True):
+    with st.container(border=True, key="card-tags"):
         h1, h2, h3, h4 = st.columns([1, 2, 3, 1], vertical_alignment="center")
         h1.subheader("Tags")
         agrupar = h2.segmented_control(
-            "Agrupar por", ["Tema", "Problema"], default="Tema", key="tg_grupo",
+            "Agrupar por", ["Tema", "Motivo"], default="Tema", key="tg_grupo",
             label_visibility="collapsed",
         ) or "Tema"
-        busca = h3.text_input("Buscar tags", placeholder="🔍 Buscar tags...",
+        busca = h3.text_input("Buscar tags", placeholder="Buscar tag",
                               label_visibility="collapsed")
 
-        # tags fixas: as listas fechadas da IA. Ela só identifica a qual tag cada
-        # comentário pertence; baixa confiança fica fora das contagens
+        # tags fixas: as listas fechadas da classificação; baixa confiança fica fora da conta
         coluna, nomes = (("tema_ia", list(TEMA_LABEL.values())) if agrupar == "Tema"
                          else ("problema_ia", list(PROBLEMA_LABEL.values())))
         analisadas = dados[dados["status_ia"] == "Concluída"]
@@ -762,21 +998,11 @@ with tab_tags:
 
         # ";" como separador: o Excel em português abre direto em colunas
         csv = tags[["nome", "respostas", "score", "sentimento"]].rename(
-            columns={"nome": "Nome", "respostas": "Respostas",
-                     "score": "Pontuação", "sentimento": "Sentimento"}
+            columns={"nome": agrupar, "respostas": "Respostas",
+                     "score": "NPS", "sentimento": "Sentimento"}
         ).to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
-        h4.download_button("⬇ Exportar", csv, "tags_nps.csv", "text/csv",
+        h4.download_button("Exportar CSV", csv, "tags_nps.csv", "text/csv",
                            width="stretch")
-
-        n_texto = int((dados["comentario"].str.strip() != "").sum())
-        b1, b2 = st.columns([3, 1], vertical_alignment="center")
-        falta = "" if len(analisadas) >= n_texto else " Gere a análise para incluir os que faltam."
-        b1.caption(
-            f"🤖 Tags identificadas pela análise sugerida: {len(analisadas)} de {n_texto} "
-            f"comentários do período classificados.{falta}"
-        )
-        with b2:
-            botao_analise(dados, "btn_ia_tg")
 
         if tags.empty:
             st.info("Nenhuma tag encontrada.")
@@ -784,26 +1010,26 @@ with tab_tags:
             rows = ""
             for t in tags.itertuples():
                 cor = SENT_COLOR.get(t.sentimento, MUTED)
-                score = "—" if pd.isna(t.score) else f"{t.score:.0f}"
+                nps_tag = "—" if pd.isna(t.score) else f"{t.score:+.0f}".replace("+0", "0")
+                sentimento = (f'<span class="dot" style="background:{cor}"></span>{escape(t.sentimento)}'
+                              if t.respostas else "—")
                 rows += (
-                    '<div class="tags-row">'
-                    f'<div class="c-name">{escape(t.nome)}</div>'
-                    f'<div class="c-resp"><span class="lbl">Respostas</span>{t.respostas}</div>'
-                    f'<div class="c-score"><span class="lbl">Pontuação</span>{score}</div>'
+                    f'<div class="tabela-row{"" if t.respostas else " vazia"}">'
+                    f'<div class="nome">{escape(t.nome)}</div>'
+                    f'<div class="num"><span class="lbl">Respostas</span>{t.respostas}</div>'
+                    f'<div class="num"><span class="lbl">NPS</span>{nps_tag}</div>'
                     '<div class="c-bar"><div class="bar">'
                     f'<span style="width:{t.pro:.1f}%;background:{GREEN}"></span>'
-                    f'<span style="width:{t.pas:.1f}%;background:{GRAY}"></span>'
+                    f'<span style="width:{t.pas:.1f}%;background:{NEU}"></span>'
                     f'<span style="width:{t.det:.1f}%;background:{RED}"></span>'
                     "</div></div>"
-                    f'<div class="c-sent"><span class="lbl">Sentimento</span>'
-                    f'<span class="dot" style="background:{cor}"></span>{escape(t.sentimento)}</div>'
-                    '<div class="menu">⋮</div>'
+                    f'<div><span class="lbl">Sentimento</span>{sentimento}</div>'
                     "</div>"
                 )
             st.markdown(
-                '<div class="tags-table"><div class="tags-head">'
-                "<div>Nome</div><div>Respostas</div><div>Pontuação</div>"
-                "<div></div><div>Sentimento</div><div></div></div>"
-                f"{rows}</div>",
+                '<div class="tabela" style="--cols:2fr .8fr .7fr 3fr 1.2fr">'
+                f'<div class="tabela-head"><div>{agrupar}</div><div class="num">Respostas</div>'
+                '<div class="num">NPS</div><div>Promotores · neutros · detratores</div>'
+                f'<div>Sentimento</div></div>{rows}</div>',
                 unsafe_allow_html=True,
             )

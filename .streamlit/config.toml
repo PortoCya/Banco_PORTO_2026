@@ -1,15 +1,25 @@
-# Tema do dashboard (dashboard/nps_dashboard.py).
+# Tema do dashboard (dashboard/nps_dashboard.py), igual ao site (frontend/app/globals.css):
+# azul-tinta, verde-azulado de destaque, Inter no texto e Manrope nos títulos.
 # Sem "base" definido, o app segue o tema do sistema e o usuário troca em
 # ⋮ > Settings. Para forçar um tema: streamlit run ... --theme.base light
 
+[theme]
+font = "Inter:https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap, sans-serif"
+headingFont = "Manrope:https://fonts.googleapis.com/css2?family=Manrope:wght@600;700;800&display=swap, sans-serif"
+baseRadius = "0.75rem"
+
 [theme.light]
-primaryColor = "#6C5CE7"
-backgroundColor = "#F4F4F5"
+primaryColor = "#0B6E6A"
+backgroundColor = "#F3F6F5"
 secondaryBackgroundColor = "#FFFFFF"
-textColor = "#1F2937"
+textColor = "#0F1C2E"
 
 [theme.dark]
-primaryColor = "#8B7CF6"
-backgroundColor = "#0F1117"
-secondaryBackgroundColor = "#1A1C23"
-textColor = "#E5E7EB"
+primaryColor = "#3CC4B4"
+backgroundColor = "#0F1720"
+secondaryBackgroundColor = "#18222E"
+textColor = "#E6ECE9"
+
+[client]
+# esconde o botão "Deploy" e opções de desenvolvedor; o menu ⋮ continua (tema, imprimir, gravar tela)
+toolbarMode = "viewer"

@@ -11,10 +11,10 @@ export default function LoginAdmin() {
       </Link>
 
       <div className="auth-card">
-        <h1 className="auth-title">
+        <h2 className="auth-title">
           Acesso <em>administrador</em>
-        </h1>
-        <FormLogin />
+        </h2>
+        <FormLogin papeis={["ADMIN"]} />
       </div>
     </section>
   );
